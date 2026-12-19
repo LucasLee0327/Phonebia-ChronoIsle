@@ -114,7 +114,8 @@ public final class ChronoIsle25DScene: SKScene {
     public override func didMove(to view: SKView) {
         anchorPoint = CGPoint(x: 0.5, y: 0.5)
         camera = camNode
-        camNode.position = CGPoint(x: 0, y: -10)
+        camNode.position = CGPoint(x: 0, y: -12)
+        camNode.setScale(1.12)
         addChild(camNode)
         addChild(islandLayer)
         addChild(buildingLayer)

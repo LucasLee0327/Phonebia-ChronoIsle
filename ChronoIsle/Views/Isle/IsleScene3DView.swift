@@ -149,10 +149,10 @@ public struct IsleScene3DView: UIViewRepresentable {
                 azimuthDegrees: azimuthDeg,
                 elevationDegrees: elevationDeg,
                 distance: distance,
-                targetY: 0.35
+                targetY: -0.15
             )
             cameraNode.position = SCNVector3(p.x, p.y, p.z)
-            cameraNode.look(at: SCNVector3(0, 0.35, 0))
+            cameraNode.look(at: SCNVector3(0, -0.15, 0))
         }
 
         func applyLighting(timeOfDay: ResolvedTimeOfDay, scene: SCNScene) {

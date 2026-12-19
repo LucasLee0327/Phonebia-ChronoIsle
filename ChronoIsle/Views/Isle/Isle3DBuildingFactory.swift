@@ -185,9 +185,15 @@ public enum Isle3DBuildingFactory {
         if lit {
             let beamRig = SCNNode()
             beamRig.position = SCNVector3(0, 1.10, 0)
-            let beamMat = mat(accent.withAlphaComponent(0.32 * glow), roughness: 0.1, emission: accent.withAlphaComponent(0.45 * glow), transparency: 0.35 * glow)
+            let beamMat = mat(
+                accent.withAlphaComponent(0.22 * glow),
+                roughness: 0.1,
+                emission: accent.withAlphaComponent(0.32 * glow),
+                transparency: 0.16 * glow
+            )
+            beamMat.isDoubleSided = false
             for dir in [Float(1), Float(-1)] {
-                let c = cone(topR: 0.04, botR: 0.42, h: 1.9, material: beamMat, at: SCNVector3(dir * 0.95, 0, 0), segments: 12)
+                let c = cone(topR: 0.03, botR: 0.24, h: 1.25, material: beamMat, at: SCNVector3(dir * 0.65, 0, 0), segments: 12)
                 c.eulerAngles = SCNVector3(0, 0, dir * .pi / 2)
                 beamRig.addChildNode(c)
             }

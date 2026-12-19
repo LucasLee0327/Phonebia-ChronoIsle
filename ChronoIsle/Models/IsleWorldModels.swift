@@ -415,11 +415,11 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
 public enum IsleCameraMath {
     public static let minElevationDegrees: Float = 24.0
     public static let maxElevationDegrees: Float = 62.0
-    public static let defaultElevationDegrees: Float = 38.0
+    public static let defaultElevationDegrees: Float = 36.0
     public static let defaultAzimuthDegrees: Float = 38.0
-    public static let minDistance: Float = 5.6
-    public static let maxDistance: Float = 11.8
-    public static let defaultDistance: Float = 8.4
+    public static let minDistance: Float = 6.5
+    public static let maxDistance: Float = 17.5
+    public static let defaultDistance: Float = 12.6
 
     public static func clampedElevationDegrees(_ raw: Float) -> Float {
         max(minElevationDegrees, min(maxElevationDegrees, raw))
