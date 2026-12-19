@@ -1,7 +1,7 @@
 import Foundation
 
 public enum AppGroupContainer {
-    public static let appGroupID = "group.com.phonebia.app"
+    public static let appGroupID = "group.com.phonebia.isle"
     public static let containerSubdirectory = "ChronoIsle"
     public static let stateFileName = "state_v1.json"
 
