@@ -10,7 +10,7 @@ public enum ExpiryEnforcementAction: Equatable, Sendable {
     case skipMissingAppCloseAutomation
     case skipAppNotOpened
     case skipUserExitedApp
-    case skipChrono IsleInForeground
+    case skipPhonebiaInForeground
     case skipNotRestricted
 }
 
@@ -25,7 +25,7 @@ public final class PassEnforcementService {
     public private(set) var isArmed: Bool = false
     public private(set) var armedAppName: String?
     public private(set) var armedExpiresAt: Date?
-    public private(set) var isChrono IsleForeground: Bool = false
+    public private(set) var isPhonebiaForeground: Bool = false
 
     private var keepAlivePlayer: AVAudioPlayer?
     private var expiryTimer: Timer?
@@ -49,7 +49,7 @@ public final class PassEnforcementService {
         isCallActive: Bool,
         appOpenedAt: Date?,
         appClosedAt: Date?,
-        isChrono IsleInForeground: Bool
+        isPhonebiaInForeground: Bool
     ) -> ExpiryEnforcementAction {
         guard strictAlarmEnabled else {
             return .skipDisabled
@@ -63,8 +63,8 @@ public final class PassEnforcementService {
         if let appClosedAt, appClosedAt >= appOpenedAt {
             return .skipUserExitedApp
         }
-        if isChrono IsleInForeground {
-            return .skipChrono IsleInForeground
+        if isPhonebiaInForeground {
+            return .skipPhonebiaInForeground
         }
         guard isStillRestrictedAfterExpiry else {
             return .skipNotRestricted
@@ -153,8 +153,8 @@ public final class PassEnforcementService {
         NotificationService.shared.cancelEmergencyPassNotifications(for: appID)
     }
 
-    public func markReturnedToChrono Isle(at date: Date = Date()) {
-        isChrono IsleForeground = true
+    public func markReturnedToPhonebia(at date: Date = Date()) {
+        isPhonebiaForeground = true
 
         var affectedAppIDs: Set<UUID> = []
         if let armedID = monitoredPass?.appID {
@@ -176,13 +176,13 @@ public final class PassEnforcementService {
         }
     }
 
-    public func markChrono IsleEnteredBackground() {
-        isChrono IsleForeground = false
+    public func markPhonebiaEnteredBackground() {
+        isPhonebiaForeground = false
     }
 
     public func syncActivePasses(now: Date = Date()) {
         let store = PhonebiaStore.shared
-        guard !isChrono IsleForeground,
+        guard !isPhonebiaForeground,
               store.state.emergencyConfig.strictPassExpiryAlarm,
               store.hasVerifiedAppCloseAutomation else {
             if isArmed {
@@ -301,7 +301,7 @@ public final class PassEnforcementService {
             isCallActive: false
         ).isBlocked
 
-        let inForeground = isChrono IsleForeground || UIApplication.shared.applicationState == .active
+        let inForeground = isPhonebiaForeground || UIApplication.shared.applicationState == .active
         let action = Self.evaluateExpiryAction(
             pass: pass,
             isStillRestrictedAfterExpiry: isStillRestricted,
@@ -311,7 +311,7 @@ public final class PassEnforcementService {
             isCallActive: CallStateMonitor.shared.isCallActiveSync(),
             appOpenedAt: lastOpenedAt(for: pass.appID),
             appClosedAt: lastClosedAt(for: pass.appID),
-            isChrono IsleInForeground: inForeground
+            isPhonebiaInForeground: inForeground
         )
 
         switch action {
@@ -328,7 +328,7 @@ public final class PassEnforcementService {
              .skipMissingAppCloseAutomation,
              .skipAppNotOpened,
              .skipUserExitedApp,
-             .skipChrono IsleInForeground,
+             .skipPhonebiaInForeground,
              .skipNotRestricted:
             disarm(forAppID: pass.appID, deactivateAudio: true)
         }

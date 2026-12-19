@@ -12,7 +12,7 @@ public enum AlarmScheduleBackend: String, Sendable {
 
 #if canImport(AlarmKit)
 @available(iOS 26.0, *)
-nonisolated private struct Chrono IsleAlarmMetadata: AlarmMetadata {
+nonisolated private struct ChronoIsleAlarmMetadata: AlarmMetadata {
     var category: String
     var label: String
 }
@@ -176,11 +176,11 @@ public final class AlarmKitScheduler {
             )
             let attributes = AlarmAttributes(
                 presentation: AlarmPresentation(alert: alertPresentation),
-                metadata: Chrono IsleAlarmMetadata(category: category, label: label),
+                metadata: ChronoIsleAlarmMetadata(category: category, label: label),
                 tintColor: tintColor
             )
             let alarmID = UUID()
-            let config = AlarmManager.AlarmConfiguration<Chrono IsleAlarmMetadata>.timer(
+            let config = AlarmManager.AlarmConfiguration<ChronoIsleAlarmMetadata>.timer(
                 duration: duration,
                 attributes: attributes,
                 stopIntent: nil,
