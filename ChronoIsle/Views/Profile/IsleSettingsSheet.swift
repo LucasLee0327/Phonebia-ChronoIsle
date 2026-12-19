@@ -1,0 +1,136 @@
+import SwiftUI
+
+public struct IsleSettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var store = PhonebiaStore.shared
+    @State private var router = AppRouter.shared
+    @State private var showPasscodeSetup = false
+    @State private var showClearConfirm = false
+    @State private var birthYearSelection: Int = 2002
+
+    public init() {}
+
+    public var body: some View {
+        let info = store.signatureExpirationInfo()
+        let daysLeft = ProvisioningProfileReader.daysRemaining(until: info.expirationDate)
+
+        NavigationStack {
+            Form {
+                Section("SideStore 側載簽章狀態") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("剩餘 \(daysLeft) 天（\(info.expirationDate.formatted(date: .abbreviated, time: .shortened))）")
+                                .font(IsleTheme.display(15, weight: .bold))
+                                .foregroundStyle(daysLeft <= 2 ? IsleTheme.breakingRed : IsleTheme.dawnAmber)
+                            Text(info.isFromEmbeddedProfile ? "已自動解析內嵌簽章描述檔" : "模擬器或無描述檔（採 7 天預設估算）")
+                                .font(.caption)
+                                .foregroundStyle(IsleTheme.mistSecondary)
+                        }
+                        Spacer()
+                        if !info.isFromEmbeddedProfile {
+                            Button("我剛續簽") {
+                                HapticAlarmEngine.shared.playSuccessPulse()
+                                store.markResignedNow()
+                                NotificationService.shared.scheduleSideStoreResignReminder(
+                                    expirationDate: store.signatureExpirationInfo().expirationDate
+                                )
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+
+                Section("空島顯示與提醒") {
+                    Picker("預設島嶼渲染引擎", selection: Binding(
+                        get: { store.state.isleWorld.rendererStyle },
+                        set: { store.setRendererStyle($0) }
+                    )) {
+                        ForEach(IsleRendererStyle.allCases) { s in
+                            Text(s.fullTitle).tag(s)
+                        }
+                    }
+
+                    Toggle("晚間 21:30 提醒待拆禮盒／待修廢墟", isOn: Binding(
+                        get: { store.state.alarmSettings.nightlyIslandReminderEnabled },
+                        set: { val in
+                            var s = store.state.alarmSettings
+                            s.nightlyIslandReminderEnabled = val
+                            store.updateAlarmSettings(s)
+                            if !val { NotificationService.shared.cancelNightlyIslandReminder() }
+                        }
+                    ))
+                    .tint(IsleTheme.dawnAmber)
+                }
+
+                Section("人生 4000 週年鑑設定") {
+                    Picker("出生年份", selection: $birthYearSelection) {
+                        ForEach(1955...2018, id: \.self) { year in
+                            Text("\(String(year)) 年").tag(year)
+                        }
+                    }
+                    Button("儲存出生年份") {
+                        store.updateUserBirthYear(birthYearSelection)
+                        HapticAlarmEngine.shared.playSuccessPulse()
+                    }
+                }
+
+                Section("系統整合與演練") {
+                    Button {
+                        dismiss()
+                        router.presentOnboardingWizard = true
+                    } label: {
+                        Label("iOS 捷徑自動化設定與狀態檢查", systemImage: "bolt.shield")
+                    }
+
+                    Button {
+                        dismiss()
+                        AlarmCoordinator.shared.triggerTestIsleBreach(level: 3)
+                    } label: {
+                        Label("立即演練 L3 巨型大拇指怪獸登陸", systemImage: "exclamationmark.triangle.fill")
+                    }
+
+                    Button {
+                        showPasscodeSetup = true
+                    } label: {
+                        Label(
+                            store.state.settingsLockEnabled ? "管理設定保護密碼（已啟用）" : "設定防手滑保護密碼（PIN）",
+                            systemImage: store.state.settingsLockEnabled ? "lock.fill" : "lock.open"
+                        )
+                    }
+                }
+
+                Section("示範與資料管理") {
+                    Button("載入 10 棟示範奇蹟城市（僅空島時建議）") {
+                        store.loadShowcaseIslandIfEmptyForCIScreenshot()
+                        HapticAlarmEngine.shared.playSuccessPulse()
+                    }
+                    Button("清空島上建築（重新開始空島）", role: .destructive) {
+                        store.clearIslandBuildings()
+                    }
+                    Button("清除所有歷史紀錄與帳本", role: .destructive) {
+                        showClearConfirm = true
+                    }
+                }
+            }
+            .navigationTitle("島嶼設定與系統資訊")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("關閉") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showPasscodeSetup) {
+                PasscodeSetupSheet()
+            }
+            .alert("確定清除所有歷史紀錄？", isPresented: $showClearConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("清除", role: .destructive) {
+                    store.clearAnalyticsHistory()
+                }
+            }
+            .onAppear {
+                birthYearSelection = store.state.mayorProfile.userBirthYear ?? 2002
+            }
+        }
+    }
+}

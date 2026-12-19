@@ -1,0 +1,340 @@
+import SwiftUI
+
+public struct IsleCatalogView: View {
+    public enum Filter: String, CaseIterable, Identifiable {
+        case all = "全部"
+        case regular = "日常池"
+        case easterEgg = "條件彩蛋"
+        public var id: String { rawValue }
+    }
+
+    @State private var store = PhonebiaStore.shared
+    @State private var router = AppRouter.shared
+    @State private var filter: Filter = .all
+    @State private var selectedRarity: BuildingRarity?
+    @State private var lastUnboxedToast: String?
+
+    public init() {}
+
+    private var filteredCatalog: [IsleBuildingDefinition] {
+        IsleBuildingCatalog.allEntries.filter { def in
+            switch filter {
+            case .all: break
+            case .regular: if def.isConditionalEasterEgg { return false }
+            case .easterEgg: if !def.isConditionalEasterEgg { return false }
+            }
+            if let rar = selectedRarity, def.rarity != rar { return false }
+            return true
+        }
+    }
+
+    private var shouldShowYearInReviewBanner: Bool {
+        Calendar.current.component(.month, from: Date()) == 12
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    summaryCard
+                    if shouldShowYearInReviewBanner {
+                        yearInReviewBanner
+                    }
+                    if !store.state.isleWorld.unopenedGifts.isEmpty {
+                        unopenedGiftDock
+                    }
+                    if !store.state.isleWorld.ruinedBuildings.isEmpty {
+                        ruinsRepairStrip
+                    }
+                    if let toast = lastUnboxedToast {
+                        Text(toast)
+                            .font(IsleTheme.body(12, weight: .semibold))
+                            .foregroundStyle(IsleTheme.dawnAmber)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(IsleTheme.dawnAmber.opacity(0.14))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    rarityOddsStrip
+                    filterControls
+                    catalogGrid
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .isleScrollEdgeSafe()
+            .background(IsleTheme.deepOceanSlate.ignoresSafeArea())
+            .navigationTitle("建築圖鑑")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        router.presentPostcardShare = true
+                    } label: {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .foregroundStyle(IsleTheme.foamIvory)
+                    }
+                    .accessibilityLabel("島嶼夜景明信片")
+
+                    Button {
+                        router.presentYearInReview = true
+                    } label: {
+                        Image(systemName: "sparkles")
+                            .foregroundStyle(IsleTheme.dawnAmber)
+                    }
+                    .accessibilityLabel("年度島嶼回顧")
+                }
+            }
+        }
+    }
+
+    private var summaryCard: some View {
+        let world = store.state.isleWorld
+        let discovered = world.discoveredKeys.count
+        let total = IsleBuildingCatalog.allEntries.count
+        return IsleCard {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ISLE ATLAS")
+                        .font(IsleTheme.eyebrow(10, weight: .bold))
+                        .foregroundStyle(IsleTheme.skyCyan)
+                    Text("已解鎖 \(discovered) / \(total) 座奇蹟")
+                        .font(IsleTheme.display(20, weight: .bold))
+                        .foregroundStyle(IsleTheme.foamIvory)
+                    Text("保底計數 \(world.pityCounter)/\(IsleDropEngine.pityGuaranteeThreshold) · 累計重建 \(world.totalRuinsRepaired) 棟")
+                        .font(IsleTheme.body(12))
+                        .foregroundStyle(IsleTheme.mistSecondary)
+                }
+                Spacer()
+                CircularProgressRing(progress: Double(discovered) / Double(max(1, total)))
+                    .frame(width: 54, height: 54)
+            }
+        }
+    }
+
+    private var yearInReviewBanner: some View {
+        Button {
+            HapticAlarmEngine.shared.playHardwareClick()
+            router.presentYearInReview = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "crown.fill")
+                    .font(.title2)
+                    .foregroundStyle(IsleTheme.deepOceanSlate)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("年度奇蹟島回顧已開放")
+                        .font(IsleTheme.display(15, weight: .bold))
+                        .foregroundStyle(IsleTheme.deepOceanSlate)
+                    Text("看看今年解鎖了幾座建築與擊退紀錄 →")
+                        .font(IsleTheme.body(12))
+                        .foregroundStyle(IsleTheme.deepOceanSlate.opacity(0.82))
+                }
+                Spacer()
+            }
+            .padding(14)
+            .background(
+                LinearGradient(
+                    colors: [IsleTheme.cautionYellow, IsleTheme.dawnAmber],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var unopenedGiftDock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            IsleSectionHeader("UNOPENED GIFTS", title: "待拆專注禮盒", trailing: "\(store.state.isleWorld.unopenedGifts.count) 箱")
+            ForEach(store.state.isleWorld.unopenedGifts) { gift in
+                HStack(spacing: 12) {
+                    Text("🎁").font(.title3)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(gift.earnedReason)
+                            .font(IsleTheme.display(14, weight: .semibold))
+                            .foregroundStyle(IsleTheme.foamIvory)
+                        Text(gift.isInWarehouse ? "存放於倉庫" : "已空投於 (\(gift.gridX), \(gift.gridY))")
+                            .font(IsleTheme.body(11))
+                            .foregroundStyle(IsleTheme.mistSecondary)
+                    }
+                    Spacer()
+                    Button("開箱") {
+                        HapticAlarmEngine.shared.playSuccessPulse()
+                        if let unboxed = store.unboxGift(id: gift.id) {
+                            lastUnboxedToast = "開箱獲得【\(unboxed.definition.rarity.code)】\(unboxed.definition.name)！"
+                        }
+                    }
+                    .font(IsleTheme.display(13, weight: .bold))
+                    .foregroundStyle(IsleTheme.deepOceanSlate)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(IsleTheme.dawnAmber)
+                    .clipShape(Capsule())
+                }
+                .padding(12)
+                .background(IsleTheme.islandSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(IsleTheme.dawnAmber.opacity(0.45), lineWidth: 0.8))
+            }
+        }
+    }
+
+    private var ruinsRepairStrip: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            IsleSectionHeader("RUINS", title: "待重建冒煙廢墟", trailing: "\(store.state.isleWorld.ruinedBuildings.count) 棟")
+            ForEach(store.state.isleWorld.ruinedBuildings) { ruin in
+                HStack(spacing: 12) {
+                    Image(systemName: "flame.fill").foregroundStyle(IsleTheme.breakingRed)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ruin.definition.name)
+                            .font(IsleTheme.display(14, weight: .bold))
+                            .foregroundStyle(IsleTheme.foamIvory)
+                        Text("座標 (\(ruin.gridX), \(ruin.gridY)) · 可免費重建")
+                            .font(IsleTheme.body(11))
+                            .foregroundStyle(IsleTheme.mistSecondary)
+                    }
+                    Spacer()
+                    Button("重建") {
+                        HapticAlarmEngine.shared.playSuccessPulse()
+                        _ = store.repairBuilding(id: ruin.id)
+                    }
+                    .font(IsleTheme.display(12, weight: .bold))
+                    .foregroundStyle(IsleTheme.deepOceanSlate)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(IsleTheme.islandMint)
+                    .clipShape(Capsule())
+                }
+                .padding(12)
+                .background(IsleTheme.breakingRed.opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    private var rarityOddsStrip: some View {
+        let odds = IsleDropEngine.rarityOdds(
+            focusMinutes: RuleEngine.todayFocusMinutes(in: store.state),
+            streakDays: RuleEngine.currentStreakDays(in: store.state),
+            pityCounter: store.state.isleWorld.pityCounter
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("下一箱稀有度即時試算")
+                    .font(IsleTheme.body(12, weight: .semibold))
+                    .foregroundStyle(IsleTheme.mistSecondary)
+                Spacer()
+                if odds.pityActive {
+                    Text("保底啟動：必出 ED.IV")
+                        .font(IsleTheme.eyebrow(10, weight: .bold))
+                        .foregroundStyle(IsleTheme.cautionYellow)
+                }
+            }
+            HStack(spacing: 6) {
+                oddsPill("ED.I", odds.ed1Percent, BuildingRarity.ed1Common.color)
+                oddsPill("ED.II", odds.ed2Percent, BuildingRarity.ed2Craft.color)
+                oddsPill("ED.III", odds.ed3Percent, BuildingRarity.ed3Landmark.color)
+                oddsPill("ED.IV", odds.ed4Percent, BuildingRarity.ed4Wonder.color)
+            }
+        }
+    }
+
+    private func oddsPill(_ code: String, _ pct: Int, _ color: Color) -> some View {
+        VStack(spacing: 2) {
+            Text(code).font(IsleTheme.eyebrow(10, weight: .bold)).foregroundStyle(color)
+            Text("\(pct)%").font(IsleTheme.numeric(12, weight: .bold)).foregroundStyle(IsleTheme.foamIvory)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 7)
+        .background(color.opacity(0.14))
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+
+    private var filterControls: some View {
+        VStack(spacing: 8) {
+            IsleUnderlineTabs(items: Filter.allCases, selection: $filter)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    rarityFilterButton(nil, title: "全稀有度")
+                    ForEach(BuildingRarity.allCases) { r in
+                        rarityFilterButton(r, title: "\(r.code) \(r.label)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func rarityFilterButton(_ rar: BuildingRarity?, title: String) -> some View {
+        let active = selectedRarity == rar
+        return Button(title) {
+            HapticAlarmEngine.shared.playHardwareClick()
+            selectedRarity = rar
+        }
+        .font(IsleTheme.display(12, weight: .semibold))
+        .foregroundStyle(active ? IsleTheme.deepOceanSlate : IsleTheme.foamIvory)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background(active ? (rar?.color ?? IsleTheme.dawnAmber) : IsleTheme.islandSurface)
+        .clipShape(Capsule())
+    }
+
+    private var catalogGrid: some View {
+        let discovered = store.state.isleWorld.discoveredKeys
+        let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return LazyVGrid(columns: cols, spacing: 10) {
+            ForEach(filteredCatalog) { def in
+                let isUnlocked = discovered.contains(def.key)
+                let isRuined = store.state.isleWorld.buildings.contains { $0.buildingKey == def.key && $0.isRuined }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(isUnlocked ? IsleTheme.color(fromHex: def.secondaryHex) : IsleTheme.elevatedDeck)
+                            .frame(width: 28, height: 28)
+                            .overlay(
+                                Image(systemName: isRuined ? "flame.fill" : (isUnlocked ? "building.2.fill" : "lock.fill"))
+                                    .font(.caption)
+                                    .foregroundStyle(isRuined ? IsleTheme.cautionYellow : .white)
+                            )
+                        Spacer()
+                        Text(def.rarity.code)
+                            .font(IsleTheme.eyebrow(10, weight: .bold))
+                            .foregroundStyle(isUnlocked ? def.rarity.color : IsleTheme.mistSecondary)
+                    }
+                    Text(isUnlocked ? def.name : "？？？")
+                        .font(IsleTheme.display(15, weight: .bold))
+                        .foregroundStyle(isUnlocked ? IsleTheme.foamIvory : IsleTheme.mistSecondary)
+                        .lineLimit(1)
+                    Text(isUnlocked ? def.subtitle : def.unlockHint)
+                        .font(IsleTheme.body(11))
+                        .foregroundStyle(IsleTheme.mistSecondary)
+                        .lineLimit(2)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+                .background(isRuined ? IsleTheme.breakingRed.opacity(0.16) : IsleTheme.islandSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(isUnlocked ? def.rarity.color.opacity(0.38) : IsleTheme.hairline, lineWidth: 0.7)
+                )
+            }
+        }
+    }
+}
+
+private struct CircularProgressRing: View {
+    let progress: Double
+    var body: some View {
+        ZStack {
+            Circle().stroke(IsleTheme.elevatedDeck, lineWidth: 6)
+            Circle()
+                .trim(from: 0, to: min(1.0, max(0.0, progress)))
+                .stroke(IsleTheme.dawnAmber, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Text("\(Int(round(progress * 100)))%")
+                .font(IsleTheme.numeric(11, weight: .bold))
+                .foregroundStyle(IsleTheme.foamIvory)
+        }
+    }
+}

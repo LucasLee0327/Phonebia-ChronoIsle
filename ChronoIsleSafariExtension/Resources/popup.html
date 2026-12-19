@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chrono Isle 網站防線</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="header">
+    <div>
+      <div class="badge">PHONEBIA WEB SHIELD</div>
+      <h1>Safari 特定網站封鎖</h1>
+    </div>
+    <a class="open-app" href="phonebiaisle://" id="openAppBtn">開啟 App</a>
+  </header>
+
+  <section class="card" id="currentSiteCard">
+    <div class="label">目前分頁網域</div>
+    <div class="row">
+      <span class="host" id="currentHost">讀取中...</span>
+      <button class="btn-accent" id="blockCurrentBtn" disabled>封鎖此網站</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="label">手動新增網域</div>
+    <form class="row" id="addForm">
+      <input type="text" id="domainInput" placeholder="例如：threads.net / x.com" autocapitalize="none" autocorrect="off" />
+      <button type="submit" class="btn-accent">新增</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="row space-between">
+      <div class="label">封鎖網站清單</div>
+      <span class="meta" id="syncTimeText">尚未同步</span>
+    </div>
+    <div class="list" id="websiteList"></div>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

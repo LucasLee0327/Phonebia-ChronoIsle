@@ -1,0 +1,198 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 14px;
+  width: 330px;
+  background: #0F2032;
+  color: #F8FAFC;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "SF Pro Text", sans-serif;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.badge {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #38BDF8;
+  letter-spacing: 0.8px;
+}
+
+h1 {
+  font-size: 16px;
+  margin: 2px 0 0;
+}
+
+.open-app {
+  text-decoration: none;
+  background: #1E3A5F;
+  color: #F8FAFC;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 250, 252, 0.14);
+}
+
+.card {
+  background: #162B42;
+  border: 1px solid rgba(248, 250, 252, 0.12);
+  border-radius: 12px;
+  padding: 11px;
+  margin-bottom: 10px;
+}
+
+.label {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #94A3B8;
+  margin-bottom: 7px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.space-between {
+  justify-content: space-between;
+}
+
+.host {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+input[type="text"] {
+  flex: 1;
+  background: #0F2032;
+  color: #F8FAFC;
+  border: 1px solid rgba(248, 250, 252, 0.16);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.btn-accent {
+  background: #F59E0B;
+  color: #0F2032;
+  border: none;
+  border-radius: 8px;
+  padding: 8px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-accent:disabled {
+  background: #1E3A5F;
+  color: #94A3B8;
+  cursor: default;
+}
+
+.meta {
+  font-size: 10px;
+  color: #94A3B8;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.site-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #1E3A5F;
+  padding: 8px 10px;
+  border-radius: 9px;
+}
+
+.site-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.site-domain {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.site-sub {
+  font-size: 10px;
+  color: #94A3B8;
+}
+
+.pill-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 4px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pill-24h {
+  background: #DC2626;
+  color: #F8FAFC;
+}
+
+.pill-sched {
+  background: #23426B;
+  color: #F8FAFC;
+}
+
+.toggle-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.toggle-on {
+  background: #74C69D;
+  color: #0F2032;
+}
+
+.toggle-off {
+  background: #23426B;
+  color: #94A3B8;
+}
+
+.del-btn {
+  border: none;
+  background: transparent;
+  color: #94A3B8;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.empty {
+  font-size: 12px;
+  color: #94A3B8;
+  line-height: 1.45;
+}

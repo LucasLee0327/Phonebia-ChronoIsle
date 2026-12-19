@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Chrono Isle 網站防線",
+  "description": "攔截分心網站並於禁止時段觸發 Chrono Isle 怪獸警報。",
+  "version": "1.0.0",
+  "icons": {
+    "48": "icon-48.png",
+    "96": "icon-96.png",
+    "128": "icon-128.png"
+  },
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Chrono Isle 網站防線"
+  }
+}
