@@ -1,0 +1,43 @@
+{
+  "name": "Chrono Isle",
+  "identifier": "com.phonebia.isle.sidestore.source",
+  "subtitle": "微縮奇蹟島 × 3D / 2.5D 專注空島防線",
+  "description": "Phonebia Plan B：Chrono Isle 官方自動更新源（由 GitHub Actions 自動打包與同步）。",
+  "tintColor": "#F59E0B",
+  "sourceURL": "https://raw.githubusercontent.com/LucasLee0327/Phonebia-ChronoIsle/main/apps.json",
+  "iconURL": "https://raw.githubusercontent.com/LucasLee0327/Phonebia-ChronoIsle/main/ChronoIsle/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "news": [],
+  "apps": [
+    {
+      "name": "Chrono Isle",
+      "bundleIdentifier": "com.phonebia.isle",
+      "developerName": "LucasLee0327",
+      "category": "utilities",
+      "versions": [
+        {
+          "version": "1.0.5",
+          "buildVersion": "5",
+          "date": "2026-12-19T16:46:47Z",
+          "localizedDescription": "fix(isolation): set AppGroupContainer.appGroupID to group.com.phonebia.isle",
+          "downloadURL": "https://github.com/LucasLee0327/Phonebia-ChronoIsle/releases/download/v1.0.5/ChronoIsle-1.0.5-unsigned.ipa",
+          "size": 2224254,
+          "minOSVersion": "18.0"
+        }
+      ],
+      "subtitle": "3D 浮空島 / 2.5D 移軸海島 × 開工建造計時 × 爆笑怪獸防線",
+      "localizedDescription": "Chrono Isle（Phonebia Plan B）將每次專注化為空島上的獨立建築物件。支援 SceneKit 3D 浮空島與 SpriteKit 2.5D 移軸海島雙引擎切換、20 款奇蹟建築圖鑑、四階稀有度保底開箱、L0–L4 防麻木階梯與巨型大拇指怪獸踩踏、閃卡與學習 App 導流贖回、行為洞察、年度島嶼回顧、Widgets/動態島與 Safari 網站封鎖。",
+      "tintColor": "#F59E0B",
+      "iconURL": "https://raw.githubusercontent.com/LucasLee0327/Phonebia-ChronoIsle/main/ChronoIsle/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.security.application-groups"
+        ],
+        "privacy": {
+          "NSMicrophoneUsageDescription": "Chrono Isle 需要麥克風權限，讓您直接在 App 內錄製專屬的自訂語音提醒音（錄音僅儲存在本機裝置中）。",
+          "NSCameraUsageDescription": "Chrono Isle 需要相機權限，僅用於 L4 選配模式掃描你預先列印的實體 QR Code 鑰匙解除鎖定。",
+          "NSAlarmKitUsageDescription": "Chrono Isle 需要鬧鐘權限，用於在你的開工建造計時完工或緊急通行證到期時可靠喚醒提醒。"
+        }
+      }
+    }
+  ]
+}
