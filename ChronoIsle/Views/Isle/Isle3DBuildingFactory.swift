@@ -307,7 +307,7 @@ public enum Isle3DBuildingFactory {
         let ring = SCNTorus(ringRadius: 0.38, pipeRadius: 0.028)
         ring.materials = [wheelMat]
         let ringNode = SCNNode(geometry: ring)
-        ringNode.eulerAngles = SCNVector3(.pi / 2, 0, 0)
+        ringNode.eulerAngles = SCNVector3(Float.pi / 2, 0, 0)
         rig.addChildNode(ringNode)
 
         let colors: [UIColor] = [

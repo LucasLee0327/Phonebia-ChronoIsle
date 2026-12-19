@@ -253,7 +253,7 @@ public struct IsleScene3DView: UIViewRepresentable {
             keelMat.roughness.contents = 0.92
             keel.materials = [keelMat]
             let keelNode = SCNNode(geometry: keel)
-            keelNode.eulerAngles = SCNVector3(0, .pi / 8, 0)
+            keelNode.eulerAngles = SCNVector3(0, Float.pi / 8, 0)
             keelNode.position = SCNVector3(0, -1.48, 0)
             islandRoot.addChildNode(keelNode)
 
