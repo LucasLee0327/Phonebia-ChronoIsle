@@ -50,7 +50,7 @@ final class FoundationTests: XCTestCase {
         let store = PhonebiaStore(fileURL: tempURL)
         let app = MonitoredApp(name: "IG", urlScheme: "instagram://")
         let start = Date().addingTimeInterval(-7200)
-        store.startTrackedSession(app: app, openedAt: start, intentPurpose: "回訊息", isEmergencyPass: true)
+        store.startTrackedSession(app: app, intentPurpose: "回訊息", isEmergencyPass: true, at: start)
         let record = store.settleActiveTrackedSession(at: Date(), maxSeconds: 3600)
         XCTAssertNotNil(record)
         XCTAssertEqual(record?.durationSeconds, 3600)
