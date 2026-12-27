@@ -55,10 +55,32 @@ public final class PhonebiaStore {
 
     private let fileURL: URL
 
+    /// Why the file on disk must not be overwritten yet. `nil` means writes are allowed.
+    private enum WriteBlock {
+        /// Exists but was never loaded; blocked until `reloadFromDisk` succeeds.
+        case unreadable
+        /// Must be backed up before the next write.
+        case undecodable
+    }
+
+    private enum LoadResult {
+        case loaded(PhonebiaState)
+        case missing
+        case unreadable
+        case undecodable
+    }
+
+    @ObservationIgnored private var writeBlock: WriteBlock?
+
     public init(fileURL: URL? = nil) {
         let resolvedURL = fileURL ?? Self.defaultStateURL()
         self.fileURL = resolvedURL
-        self.state = Self.loadOrSeed(from: resolvedURL)
+        let initial = Self.loadOrSeed(from: resolvedURL)
+        self.state = initial.state
+        self.writeBlock = initial.writeBlock
+        if initial.writeBlock == .undecodable {
+            save()
+        }
         pruneExpiredSessions()
     }
 
@@ -68,18 +90,16 @@ public final class PhonebiaStore {
         AppGroupContainer.stateFileURL()
     }
 
-    private static func readDataCoordinated(from url: URL) -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        var coordinatorError: NSError?
-        var loadedData: Data?
+    private static func readDataCoordinated(from url: URL) throws -> Data {
+        var result: Result<Data, Error>?
         let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinatorError) { coordinatedURL in
-            loadedData = try? Data(contentsOf: coordinatedURL)
+        coordinator.coordinate(readingItemAt: url, options: [], error: nil) { coordinatedURL in
+            result = Result { try Data(contentsOf: coordinatedURL) }
         }
-        if coordinatorError != nil && loadedData == nil {
-            return try? Data(contentsOf: url)
+        if let result {
+            return try result.get()
         }
-        return loadedData
+        return try Data(contentsOf: url)
     }
 
     private static func writeDataCoordinated(_ data: Data, to url: URL) throws {
@@ -101,20 +121,56 @@ public final class PhonebiaStore {
         }
     }
 
-    private static func loadOrSeed(from url: URL) -> PhonebiaState {
+    private static func load(from url: URL) -> LoadResult {
+        let data: Data
+        do {
+            data = try readDataCoordinated(from: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return .missing
+        } catch {
+            return .unreadable
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let data = readDataCoordinated(from: url),
-           var decoded = try? decoder.decode(PhonebiaState.self, from: data) {
+        guard let decoded = try? decoder.decode(PhonebiaState.self, from: data) else {
+            return .undecodable
+        }
+        return .loaded(decoded)
+    }
+
+    private static func loadOrSeed(from url: URL) -> (state: PhonebiaState, writeBlock: WriteBlock?) {
+        switch load(from: url) {
+        case .loaded(var decoded):
             if decoded.schemaVersion < 3 {
                 decoded.schemaVersion = 3
                 persist(state: decoded, to: url)
             }
-            return decoded
+            return (decoded, nil)
+        case .missing:
+            let seeded = PhonebiaState.seededDefault()
+            persist(state: seeded, to: url)
+            return (seeded, nil)
+        case .unreadable:
+            return (PhonebiaState.seededDefault(), .unreadable)
+        case .undecodable:
+            return (PhonebiaState.seededDefault(), .undecodable)
         }
-        let seeded = PhonebiaState.seededDefault()
-        persist(state: seeded, to: url)
-        return seeded
+    }
+
+    /// Copies the original bytes to a uniquely named sibling file.
+    private static func backUpStateFile(at url: URL) -> Bool {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withYear, .withMonth, .withDay, .withTime, .withTimeZone]
+        let stamp = formatter.string(from: Date())
+        let baseName = url.deletingPathExtension().lastPathComponent
+        let backupURL = url.deletingLastPathComponent()
+            .appendingPathComponent("\(baseName).corrupt-\(stamp)-\(UUID().uuidString).json")
+        do {
+            try readDataCoordinated(from: url).write(to: backupURL, options: [.atomic])
+            return true
+        } catch {
+            return false
+        }
     }
 
     @discardableResult
@@ -135,20 +191,35 @@ public final class PhonebiaStore {
         }
     }
 
+    /// Never writes to disk. On failure the in-memory state is kept.
     public func reloadFromDisk() {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        if let data = Self.readDataCoordinated(from: fileURL),
-           var decoded = try? decoder.decode(PhonebiaState.self, from: data) {
+        switch Self.load(from: fileURL) {
+        case .loaded(var decoded):
             if decoded.schemaVersion < 3 {
                 decoded.schemaVersion = 3
             }
+            writeBlock = nil
             self.state = decoded
             pruneExpiredSessions(saveIfChanged: false)
+        case .missing:
+            writeBlock = nil
+        case .unreadable:
+            // Keep `writeBlock` as is: if the file was loaded earlier, memory is still current.
+            break
+        case .undecodable:
+            writeBlock = .undecodable
         }
     }
 
     private func save() {
+        if writeBlock == .undecodable, Self.backUpStateFile(at: fileURL) {
+            writeBlock = nil
+        }
+        guard writeBlock == nil else {
+            // Skip the widget snapshot too: memory may only hold defaults here.
+            lastPersistError = "原有紀錄暫時無法讀取或備份，已暫停寫入以免覆蓋"
+            return
+        }
         if let err = Self.persist(state: state, to: fileURL) {
             lastPersistError = err.localizedDescription
         } else {
