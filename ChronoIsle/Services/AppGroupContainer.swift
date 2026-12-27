@@ -22,7 +22,15 @@ public enum AppGroupContainer {
         let provider = groupURLProvider ?? { identifier in
             fileManager.containerURL(forSecurityApplicationGroupIdentifier: identifier)
         }
-        return provider(appGroupID)
+        if let url = provider(appGroupID) {
+            return url
+        }
+        for candidate in AppGroupIdentifierResolver.embeddedAppGroups() {
+            if let url = provider(candidate) {
+                return url
+            }
+        }
+        return nil
     }
 
     public static func isUsingAppGroup(
@@ -151,8 +159,13 @@ public enum AppGroupContainer {
         fileManager: FileManager = .default,
         groupURLProvider: ((String) -> URL?)? = nil
     ) -> UserDefaults {
+        let resolvedID = AppGroupIdentifierResolver.resolveGroupID(
+            preferred: appGroupID,
+            fileManager: fileManager,
+            groupURLProvider: groupURLProvider
+        )
         if isUsingAppGroup(fileManager: fileManager, groupURLProvider: groupURLProvider),
-           let suite = UserDefaults(suiteName: appGroupID) {
+           let suite = UserDefaults(suiteName: resolvedID) {
             return suite
         }
         return .standard

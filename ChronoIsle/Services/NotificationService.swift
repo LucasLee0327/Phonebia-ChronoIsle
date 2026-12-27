@@ -143,27 +143,82 @@ public final class NotificationService {
         UNUserNotificationCenter.current().add(req)
     }
 
+    public struct ResignReminderItem: Equatable, Sendable {
+        public let id: String
+        public let fireDate: Date
+        public let title: String
+        public let body: String
+        public let isTimeSensitive: Bool
+
+        public init(
+            id: String,
+            fireDate: Date,
+            title: String,
+            body: String,
+            isTimeSensitive: Bool
+        ) {
+            self.id = id
+            self.fireDate = fireDate
+            self.title = title
+            self.body = body
+            self.isTimeSensitive = isTimeSensitive
+        }
+    }
+
+    public static let resignReminderIDs: [String] = [
+        "chronoisle.sidestore.resign",
+        "chronoisle.sidestore.resign.48h",
+        "chronoisle.sidestore.resign.24h",
+        "chronoisle.sidestore.resign.6h"
+    ]
+
+    public static func resignReminderSchedule(expirationDate: Date, now: Date = Date()) -> [ResignReminderItem] {
+        let candidates: [ResignReminderItem] = [
+            ResignReminderItem(
+                id: "chronoisle.sidestore.resign.48h",
+                fireDate: expirationDate.addingTimeInterval(-48 * 3600),
+                title: "Chrono Isle 簽章剩餘 2 天",
+                body: "這兩天有碰電腦時，把手機插上 USB 15 秒讓 Sideloadly 自動續簽即可（不需要 Wi-Fi）。",
+                isTimeSensitive: false
+            ),
+            ResignReminderItem(
+                id: "chronoisle.sidestore.resign.24h",
+                fireDate: expirationDate.addingTimeInterval(-24 * 3600),
+                title: "Chrono Isle 簽章明天到期",
+                body: "今天記得把手機插上電腦自動續簽，避免防線停擺。萬一過期請直接重簽覆蓋，絕對不要刪除 App！",
+                isTimeSensitive: true
+            ),
+            ResignReminderItem(
+                id: "chronoisle.sidestore.resign.6h",
+                fireDate: expirationDate.addingTimeInterval(-6 * 3600),
+                title: "⚠️ Chrono Isle 簽章只剩 6 小時",
+                body: "請盡快把手機插上電腦續簽。若不慎過期打不開，千萬別刪除 App，直接用 Sideloadly 重簽覆蓋就能保留整座島！",
+                isTimeSensitive: true
+            )
+        ]
+        return candidates.filter { $0.fireDate > now }
+    }
+
     public func scheduleSideStoreResignReminder(from signedAt: Date) {
         scheduleSideStoreResignReminder(expirationDate: signedAt.addingTimeInterval(7 * 24 * 3600))
     }
 
-    public func scheduleSideStoreResignReminder(expirationDate: Date) {
+    public func scheduleSideStoreResignReminder(expirationDate: Date, now: Date = Date()) {
         let center = UNUserNotificationCenter.current()
-        let id = "chronoisle.sidestore.resign"
-        center.removePendingNotificationRequests(withIdentifiers: [id])
+        center.removePendingNotificationRequests(withIdentifiers: Self.resignReminderIDs)
 
-        // Remind 24h before provisioning profile expiration (Day 6 for 7-day certs)
-        let fireDate = expirationDate.addingTimeInterval(-24 * 3600)
-        guard fireDate > Date() else { return }
+        let items = Self.resignReminderSchedule(expirationDate: expirationDate, now: now)
+        for item in items {
+            let content = UNMutableNotificationContent()
+            content.title = item.title
+            content.body = item.body
+            content.sound = .default
+            content.interruptionLevel = item.isTimeSensitive ? .timeSensitive : .active
 
-        let content = UNMutableNotificationContent()
-        content.title = "SideStore 簽章剩餘不到 24 小時"
-        content.body = "請開啟 SideStore 進行續簽，避免 Chrono Isle 防線過期失效。"
-        content.sound = .default
-
-        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-        center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+            let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: item.fireDate)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+            center.add(UNNotificationRequest(identifier: item.id, content: content, trigger: trigger))
+        }
     }
 
     public func scheduleNightlyIslandReminder(

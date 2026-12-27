@@ -50,6 +50,7 @@ public struct ChronoIsleApp: App {
                         coordinator.handleSceneDidBecomeActive()
                         LearningRedirectService.shared.evaluateReturnOnActive(store: store)
                         consumePendingWidgetControlCommandIfPresent()
+                        syncSignatureResignReminder()
                         syncNightlyIslandReminder()
                     case .background:
                         PassEnforcementService.shared.markPhonebiaEnteredBackground()
@@ -67,13 +68,18 @@ public struct ChronoIsleApp: App {
                         return
                     }
                     _ = await NotificationService.shared.requestAuthorization()
-                    let signatureInfo = store.signatureExpirationInfo()
-                    NotificationService.shared.scheduleSideStoreResignReminder(
-                        expirationDate: signatureInfo.expirationDate
-                    )
+                    syncSignatureResignReminder()
                     syncNightlyIslandReminder()
                 }
         }
+    }
+
+    @MainActor
+    private func syncSignatureResignReminder() {
+        let signatureInfo = store.signatureExpirationInfo()
+        NotificationService.shared.scheduleSideStoreResignReminder(
+            expirationDate: signatureInfo.expirationDate
+        )
     }
 
     @MainActor

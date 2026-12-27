@@ -3,6 +3,79 @@ import Foundation
 import WidgetKit
 #endif
 
+public enum AppGroupIdentifierResolver {
+    private static let plistStartMarker = Data("<plist".utf8)
+    private static let plistEndMarker = Data("</plist>".utf8)
+
+    public static func parseAppGroups(fromProvisioningData data: Data) -> [String] {
+        guard let startRange = data.range(of: plistStartMarker),
+              let endRange = data.range(of: plistEndMarker, options: [], in: startRange.lowerBound..<data.endIndex) else {
+            return []
+        }
+
+        let plistData = Data(data[startRange.lowerBound..<endRange.upperBound])
+        guard let plist = try? PropertyListSerialization.propertyList(
+            from: plistData,
+            options: [],
+            format: nil
+        ) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any],
+              let groups = entitlements["com.apple.security.application-groups"] as? [String] else {
+            return []
+        }
+
+        return groups
+    }
+
+    public static func embeddedAppGroups(bundle: Bundle = .main) -> [String] {
+        guard let url = bundle.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url) else {
+            return []
+        }
+        return parseAppGroups(fromProvisioningData: data)
+    }
+
+    public static func resolveGroupID(
+        preferred: String = WidgetSharedSnapshot.appGroupID,
+        bundle: Bundle = .main,
+        fileManager: FileManager = .default,
+        groupURLProvider: ((String) -> URL?)? = nil
+    ) -> String {
+        let provider = groupURLProvider ?? { identifier in
+            fileManager.containerURL(forSecurityApplicationGroupIdentifier: identifier)
+        }
+        if provider(preferred) != nil {
+            return preferred
+        }
+        for candidate in embeddedAppGroups(bundle: bundle) {
+            if provider(candidate) != nil {
+                return candidate
+            }
+        }
+        return preferred
+    }
+
+    public static func resolveGroupContainerURL(
+        preferred: String = WidgetSharedSnapshot.appGroupID,
+        bundle: Bundle = .main,
+        fileManager: FileManager = .default,
+        groupURLProvider: ((String) -> URL?)? = nil
+    ) -> (id: String, url: URL)? {
+        let provider = groupURLProvider ?? { identifier in
+            fileManager.containerURL(forSecurityApplicationGroupIdentifier: identifier)
+        }
+        if let url = provider(preferred) {
+            return (preferred, url)
+        }
+        for candidate in embeddedAppGroups(bundle: bundle) {
+            if let url = provider(candidate) {
+                return (candidate, url)
+            }
+        }
+        return nil
+    }
+}
+
 public struct WidgetSharedSnapshot: Codable, Hashable, Sendable {
     public static let appGroupID = "group.com.phonebia.isle"
     public static let subdirectory = "ChronoIsle"
@@ -70,7 +143,10 @@ public struct WidgetSharedSnapshot: Codable, Hashable, Sendable {
     }
 
     public static func snapshotURL(fileManager: FileManager = .default) -> URL? {
-        guard let group = fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) else {
+        guard let group = AppGroupIdentifierResolver.resolveGroupContainerURL(
+            preferred: appGroupID,
+            fileManager: fileManager
+        )?.url else {
             return nil
         }
         let dir = group.appendingPathComponent(subdirectory, isDirectory: true)
@@ -137,7 +213,10 @@ public struct PendingControlCommand: Codable, Hashable, Sendable {
     }
 
     public static func commandURL(fileManager: FileManager = .default) -> URL? {
-        guard let group = fileManager.containerURL(forSecurityApplicationGroupIdentifier: WidgetSharedSnapshot.appGroupID) else {
+        guard let group = AppGroupIdentifierResolver.resolveGroupContainerURL(
+            preferred: WidgetSharedSnapshot.appGroupID,
+            fileManager: fileManager
+        )?.url else {
             return nil
         }
         let dir = group.appendingPathComponent(WidgetSharedSnapshot.subdirectory, isDirectory: true)
@@ -150,7 +229,7 @@ public struct PendingControlCommand: Codable, Hashable, Sendable {
     public static func write(
         _ command: PendingControlCommand,
         fileManager: FileManager = .default,
-        defaults: UserDefaults? = UserDefaults(suiteName: WidgetSharedSnapshot.appGroupID)
+        defaults: UserDefaults? = UserDefaults(suiteName: AppGroupIdentifierResolver.resolveGroupID())
     ) {
         guard let data = try? JSONEncoder().encode(command) else { return }
         if let url = commandURL(fileManager: fileManager) {
@@ -167,7 +246,7 @@ public struct PendingControlCommand: Codable, Hashable, Sendable {
         now: Date = Date(),
         maxAgeSeconds: TimeInterval = 120,
         fileManager: FileManager = .default,
-        defaults: UserDefaults? = UserDefaults(suiteName: WidgetSharedSnapshot.appGroupID)
+        defaults: UserDefaults? = UserDefaults(suiteName: AppGroupIdentifierResolver.resolveGroupID())
     ) -> PendingControlCommand? {
         var loadedData: Data?
         if let url = commandURL(fileManager: fileManager), fileManager.fileExists(atPath: url.path) {
