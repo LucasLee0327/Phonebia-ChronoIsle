@@ -251,8 +251,8 @@ public struct ShortcutsWizardView: View {
 
     private var safariExtensionSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            EditorialSectionHeader("EXTENSIONS", title: "SideStore 更新與 Safari 網站防線")
-            Text("1. SideStore 安裝或續簽更新時，務必選擇「保留（Keep）」App Extensions，才能保留桌面小工具、動態島與網站防線。\n2. 至 iPhone「設定」→「App」→「Safari」→「延伸功能」開啟「Chrono Isle 網站防線」並允許所有網站。")
+            EditorialSectionHeader("EXTENSIONS", title: "Sideloadly / SideStore 與 Safari 網站防線")
+            Text("1. 使用 Sideloadly 安裝或自動續簽時，打開 Advanced Options 並確認「Remove App Extensions」不要勾選（若用 SideStore 則選「保留 Keep」），才能保留桌面小工具、動態島與網站防線。\n2. 至 iPhone「設定」→「App」→「Safari」→「延伸功能」開啟「Chrono Isle 網站防線」並允許所有網站。")
                 .font(IsleTheme.body(12))
                 .foregroundStyle(IsleTheme.silverHalideSecondary)
                 .lineSpacing(4)

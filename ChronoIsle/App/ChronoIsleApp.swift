@@ -53,6 +53,7 @@ public struct ChronoIsleApp: App {
                         coordinator.handleSceneDidBecomeActive()
                         LearningRedirectService.shared.evaluateReturnOnActive(store: store)
                         consumePendingWidgetControlCommandIfPresent()
+                        syncSignatureResignReminder()
                         syncNightlyIslandReminder()
                     case .background:
                         PassEnforcementService.shared.markPhonebiaEnteredBackground()
@@ -73,10 +74,7 @@ public struct ChronoIsleApp: App {
                         return
                     }
                     _ = await NotificationService.shared.requestAuthorization()
-                    let signatureInfo = store.signatureExpirationInfo()
-                    NotificationService.shared.scheduleSideStoreResignReminder(
-                        expirationDate: signatureInfo.expirationDate
-                    )
+                    syncSignatureResignReminder()
                     syncNightlyIslandReminder()
                 }
         }
@@ -90,6 +88,14 @@ public struct ChronoIsleApp: App {
             store.statusBannerMessage = "歡迎登島！島上有一份見面禮，點它拆開看看。"
         }
         if !store.state.hasCompletedOnboarding { store.completeOnboarding() }
+    }
+
+    @MainActor
+    private func syncSignatureResignReminder() {
+        let signatureInfo = store.signatureExpirationInfo()
+        NotificationService.shared.scheduleSideStoreResignReminder(
+            expirationDate: signatureInfo.expirationDate
+        )
     }
 
     @MainActor

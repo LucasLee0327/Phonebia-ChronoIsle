@@ -1454,6 +1454,44 @@ public final class PhonebiaStore {
         return ProvisioningProfileReader.daysRemaining(until: info.expirationDate, now: now)
     }
 
+    public enum StateBackupError: LocalizedError, Equatable, Sendable {
+        case unreadableActiveStore
+        case invalidBackupFormat
+
+        public var errorDescription: String? {
+            switch self {
+            case .unreadableActiveStore:
+                return "目前的紀錄檔暫時無法讀取，已暫停還原以避免覆蓋原有資料。"
+            case .invalidBackupFormat:
+                return "這份備份檔格式不正確或已損毀，未更動你目前的島嶼資料。"
+            }
+        }
+    }
+
+    public func exportBackupData() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(state)
+    }
+
+    public func importBackupData(_ data: Data) throws {
+        if writeBlock == .unreadable {
+            throw StateBackupError.unreadableActiveStore
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard var decoded = try? decoder.decode(PhonebiaState.self, from: data) else {
+            throw StateBackupError.invalidBackupFormat
+        }
+        if decoded.schemaVersion < 3 {
+            decoded.schemaVersion = 3
+        }
+        state = decoded
+        pruneExpiredSessions(saveIfChanged: false)
+        save()
+    }
+
     public func clearAnalyticsHistory() {
         state.breachHistory.removeAll()
         // 今天的次數與額度要留著，否則「清除紀錄」就成了重置限制的後門

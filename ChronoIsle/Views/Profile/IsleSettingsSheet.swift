@@ -1,4 +1,23 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+private struct ChronoIsleBackupDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+
+    let data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        self.data = configuration.file.regularFileContents ?? Data()
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
 
 public struct IsleSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -8,6 +27,12 @@ public struct IsleSettingsSheet: View {
     @State private var showClearConfirm = false
     @State private var showClearIslandConfirm = false
     @State private var birthYearSelection: Int = 2002
+    @State private var backupDocument: ChronoIsleBackupDocument?
+    @State private var showBackupExporter = false
+    @State private var showBackupImporter = false
+    @State private var backupAlertTitle = ""
+    @State private var backupAlertMessage = ""
+    @State private var showBackupAlert = false
 
     public init() {}
 
@@ -17,27 +42,34 @@ public struct IsleSettingsSheet: View {
 
         NavigationStack {
             Form {
-                Section("SideStore 側載簽章狀態") {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("剩餘 \(daysLeft) 天（\(info.expirationDate.formatted(date: .abbreviated, time: .shortened))）")
-                                .font(IsleTheme.display(15, weight: .bold))
-                                .foregroundStyle(daysLeft <= 2 ? IsleTheme.breakingRed : IsleTheme.dawnAmber)
-                            Text(info.isFromEmbeddedProfile ? "已自動解析內嵌簽章描述檔" : "模擬器或無描述檔（採 7 天預設估算）")
-                                .font(.caption)
-                                .foregroundStyle(IsleTheme.mistSecondary)
-                        }
-                        Spacer()
-                        if !info.isFromEmbeddedProfile {
-                            Button("我剛續簽") {
-                                HapticAlarmEngine.shared.playSuccessPulse()
-                                store.markResignedNow()
-                                NotificationService.shared.scheduleSideStoreResignReminder(
-                                    expirationDate: store.signatureExpirationInfo().expirationDate
-                                )
+                Section("免費側載簽章狀態（Sideloadly / SideStore）") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("剩餘 \(daysLeft) 天（\(info.expirationDate.formatted(date: .abbreviated, time: .shortened))）")
+                                    .font(IsleTheme.display(15, weight: .bold))
+                                    .foregroundStyle(daysLeft <= 2 ? IsleTheme.breakingRed : IsleTheme.dawnAmber)
+                                Text(info.isFromEmbeddedProfile ? "已自動解析內嵌簽章描述檔" : "模擬器或無描述檔（採 7 天預設估算）")
+                                    .font(.caption)
+                                    .foregroundStyle(IsleTheme.mistSecondary)
                             }
-                            .buttonStyle(.bordered)
+                            Spacer()
+                            if !info.isFromEmbeddedProfile {
+                                Button("我剛續簽") {
+                                    HapticAlarmEngine.shared.playSuccessPulse()
+                                    store.markResignedNow()
+                                    NotificationService.shared.scheduleSideStoreResignReminder(
+                                        expirationDate: store.signatureExpirationInfo().expirationDate
+                                    )
+                                }
+                                .buttonStyle(.bordered)
+                            }
                         }
+
+                        Text("每 5～6 天把手機插上 Windows 電腦 USB 15 秒，Sideloadly 就會自動續簽（不需要 Wi-Fi）。萬一不慎過期打不開，請直接重簽覆蓋，絕對不要刪除 App，否則島嶼資料會消失。")
+                            .font(.caption)
+                            .foregroundStyle(IsleTheme.mistSecondary)
+                            .lineSpacing(2)
                     }
                 }
 
@@ -100,6 +132,32 @@ public struct IsleSettingsSheet: View {
                     }
                 }
 
+                Section("島嶼資料備份與還原") {
+                    Button {
+                        do {
+                            let data = try store.exportBackupData()
+                            backupDocument = ChronoIsleBackupDocument(data: data)
+                            showBackupExporter = true
+                        } catch {
+                            backupAlertTitle = "匯出失敗"
+                            backupAlertMessage = error.localizedDescription
+                            showBackupAlert = true
+                        }
+                    } label: {
+                        Label("匯出島嶼備份檔（存到 iCloud / 檔案）", systemImage: "square.and.arrow.up")
+                    }
+
+                    Button {
+                        showBackupImporter = true
+                    } label: {
+                        Label("從備份檔還原島嶼資料", systemImage: "square.and.arrow.down")
+                    }
+
+                    Text("建議每月存一份備份檔到「iCloud 雲碟」，就算誤刪 App 或換手機，也能把所有建築與專注紀錄救回來。")
+                        .font(.caption)
+                        .foregroundStyle(IsleTheme.mistSecondary)
+                }
+
                 Section("示範與資料管理") {
                     Button("載入 10 棟示範奇蹟城市（只在空島時可用）") {
                         store.loadShowcaseIsland()
@@ -130,6 +188,38 @@ public struct IsleSettingsSheet: View {
             .sheet(isPresented: $showPasscodeSetup) {
                 PasscodeSetupSheet()
             }
+            .fileExporter(
+                isPresented: $showBackupExporter,
+                document: backupDocument,
+                contentType: .json,
+                defaultFilename: Self.backupFilename()
+            ) { result in
+                switch result {
+                case .success:
+                    HapticAlarmEngine.shared.playSuccessPulse()
+                    backupAlertTitle = "備份已儲存"
+                    backupAlertMessage = "你的空島與專注紀錄已成功匯出。記得留在「檔案」App 或 iCloud 雲碟中備用。"
+                    showBackupAlert = true
+                case .failure(let error):
+                    let nsError = error as NSError
+                    guard nsError.code != NSUserCancelledError else { return }
+                    backupAlertTitle = "匯出失敗"
+                    backupAlertMessage = error.localizedDescription
+                    showBackupAlert = true
+                }
+            }
+            .fileImporter(
+                isPresented: $showBackupImporter,
+                allowedContentTypes: [.json],
+                allowsMultipleSelection: false
+            ) { result in
+                handleBackupImport(result)
+            }
+            .alert(backupAlertTitle, isPresented: $showBackupAlert) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(backupAlertMessage)
+            }
             .alert("確定清除所有歷史紀錄？", isPresented: $showClearConfirm) {
                 Button("取消", role: .cancel) {}
                 Button("清除", role: .destructive) {
@@ -140,5 +230,34 @@ public struct IsleSettingsSheet: View {
                 birthYearSelection = store.state.mayorProfile.userBirthYear ?? 2002
             }
         }
+    }
+
+    private func handleBackupImport(_ result: Result<[URL], Error>) {
+        do {
+            guard let url = try result.get().first else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            }
+            let data = try Data(contentsOf: url)
+            try store.importBackupData(data)
+            HapticAlarmEngine.shared.playSuccessPulse()
+            backupAlertTitle = "還原成功"
+            backupAlertMessage = "已成功載入備份檔，共還原 \(store.state.isleWorld.buildings.count) 棟建築與所有紀錄。"
+            showBackupAlert = true
+        } catch {
+            let nsError = error as NSError
+            guard nsError.code != NSUserCancelledError else { return }
+            backupAlertTitle = "還原失敗"
+            backupAlertMessage = error.localizedDescription
+            showBackupAlert = true
+        }
+    }
+
+    private static func backupFilename(now: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return "ChronoIsle-backup-\(formatter.string(from: now)).json"
     }
 }
