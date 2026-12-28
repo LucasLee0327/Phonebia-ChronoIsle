@@ -6,6 +6,7 @@ public struct IsleSettingsSheet: View {
     @State private var router = AppRouter.shared
     @State private var showPasscodeSetup = false
     @State private var showClearConfirm = false
+    @State private var showClearIslandConfirm = false
     @State private var birthYearSelection: Int = 2002
 
     public init() {}
@@ -100,12 +101,19 @@ public struct IsleSettingsSheet: View {
                 }
 
                 Section("示範與資料管理") {
-                    Button("載入 10 棟示範奇蹟城市（僅空島時建議）") {
-                        store.loadShowcaseIslandIfEmptyForCIScreenshot()
+                    Button("載入 10 棟示範奇蹟城市（只在空島時可用）") {
+                        store.loadShowcaseIsland()
                         HapticAlarmEngine.shared.playSuccessPulse()
                     }
+                    .disabled(!store.state.isleWorld.buildings.isEmpty)
                     Button("清空島上建築（重新開始空島）", role: .destructive) {
-                        store.clearIslandBuildings()
+                        showClearIslandConfirm = true
+                    }
+                    .alert("確定清空整座島？", isPresented: $showClearIslandConfirm) {
+                        Button("取消", role: .cancel) {}
+                        Button("清空", role: .destructive) { store.clearIslandBuildings() }
+                    } message: {
+                        Text("島上與倉庫的 \(store.state.isleWorld.buildings.count) 棟建築和未拆禮盒都會消失，無法復原。圖鑑解鎖紀錄會保留。")
                     }
                     Button("清除所有歷史紀錄與帳本", role: .destructive) {
                         showClearConfirm = true

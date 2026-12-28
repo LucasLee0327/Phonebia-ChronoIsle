@@ -54,11 +54,13 @@ public struct ChronoIsleApp: App {
                     case .background:
                         PassEnforcementService.shared.markPhonebiaEnteredBackground()
                         coordinator.handleSceneDidEnterBackground()
+                        syncNightlyIslandReminder()
                     default:
                         break
                     }
                 }
                 .onAppear {
+                    presentWizardOnFirstLaunch()
                     applyCIPreviewScreenIfRequested()
                     consumePendingWidgetControlCommandIfPresent()
                 }
@@ -74,6 +76,16 @@ public struct ChronoIsleApp: App {
                     syncNightlyIslandReminder()
                 }
         }
+    }
+
+    /// 沒設定捷徑，警報就永遠不會響；第一次開 App 主動帶使用者走一遍，只出現一次。
+    @MainActor
+    private func presentWizardOnFirstLaunch() {
+        guard !ProcessInfo.processInfo.arguments.contains("--preview-screen"),
+              !store.state.hasCompletedOnboarding else { return }
+        let needsSetup = !store.hasAnyShortcutSetup
+        store.completeOnboarding()
+        if needsSetup { router.presentOnboardingWizard = true }
     }
 
     @MainActor
@@ -125,6 +137,9 @@ public struct ChronoIsleApp: App {
         case "profile":
             store.loadShowcaseIslandIfEmptyForCIScreenshot()
             router.selectedTab = .profile
+        case "postcard":
+            store.loadShowcaseIslandIfEmptyForCIScreenshot()
+            router.presentPostcardShare = true
         case "yearreview":
             store.loadShowcaseIslandIfEmptyForCIScreenshot()
             router.presentYearInReview = true

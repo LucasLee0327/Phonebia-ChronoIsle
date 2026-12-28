@@ -12,7 +12,9 @@ public struct IsleCatalogView: View {
     @State private var router = AppRouter.shared
     @State private var filter: Filter = .all
     @State private var selectedRarity: BuildingRarity?
-    @State private var lastUnboxedToast: String?
+    @State private var detailTarget: IsleBuildingDefinition?
+    @State private var reveal: IsleUnboxReveal?
+    @State private var warehouseMessage: String?
 
     public init() {}
 
@@ -46,14 +48,8 @@ public struct IsleCatalogView: View {
                     if !store.state.isleWorld.ruinedBuildings.isEmpty {
                         ruinsRepairStrip
                     }
-                    if let toast = lastUnboxedToast {
-                        Text(toast)
-                            .font(IsleTheme.body(12, weight: .semibold))
-                            .foregroundStyle(IsleTheme.dawnAmber)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(IsleTheme.dawnAmber.opacity(0.14))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    if !store.state.isleWorld.warehouseBuildings.filter({ !$0.isGiftBox }).isEmpty {
+                        warehouseDock
                     }
                     rarityOddsStrip
                     filterControls
@@ -64,6 +60,8 @@ public struct IsleCatalogView: View {
             }
             .isleScrollEdgeSafe()
             .background(IsleTheme.deepOceanSlate.ignoresSafeArea())
+            .sheet(item: $detailTarget) { IsleBuildingDetailSheet(definition: $0) }
+            .sheet(item: $reveal) { IsleUnboxRevealView(instance: $0.instance, isNewDiscovery: $0.isNewDiscovery) }
             .navigationTitle("建築圖鑑")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -149,7 +147,8 @@ public struct IsleCatalogView: View {
             IsleSectionHeader("UNOPENED GIFTS", title: "待拆專注禮盒", trailing: "\(store.state.isleWorld.unopenedGifts.count) 箱")
             ForEach(store.state.isleWorld.unopenedGifts) { gift in
                 HStack(spacing: 12) {
-                    Text("🎁").font(.title3)
+                    IsleMiniatureView(instance: gift)
+                        .frame(width: 40, height: 50)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(gift.earnedReason)
                             .font(IsleTheme.display(14, weight: .semibold))
@@ -160,10 +159,8 @@ public struct IsleCatalogView: View {
                     }
                     Spacer()
                     Button("開箱") {
-                        HapticAlarmEngine.shared.playSuccessPulse()
-                        if let unboxed = store.unboxGift(id: gift.id) {
-                            lastUnboxedToast = "開箱獲得【\(unboxed.definition.rarity.code)】\(unboxed.definition.name)！"
-                        }
+                        HapticAlarmEngine.shared.playHardwareClick()
+                        reveal = store.unboxForReveal(id: gift.id)
                     }
                     .font(IsleTheme.display(13, weight: .bold))
                     .foregroundStyle(IsleTheme.deepOceanSlate)
@@ -185,7 +182,8 @@ public struct IsleCatalogView: View {
             IsleSectionHeader("RUINS", title: "待重建冒煙廢墟", trailing: "\(store.state.isleWorld.ruinedBuildings.count) 棟")
             ForEach(store.state.isleWorld.ruinedBuildings) { ruin in
                 HStack(spacing: 12) {
-                    Image(systemName: "flame.fill").foregroundStyle(IsleTheme.breakingRed)
+                    IsleMiniatureView(instance: ruin)
+                        .frame(width: 44, height: 54)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ruin.definition.name)
                             .font(IsleTheme.display(14, weight: .bold))
@@ -213,11 +211,61 @@ public struct IsleCatalogView: View {
         }
     }
 
+    private var warehouseDock: some View {
+        let world = store.state.isleWorld
+        let stored = world.warehouseBuildings.filter { !$0.isGiftBox }
+        let isFull = IsleDropEngine.nextEmptyTile(in: world) == nil
+        return VStack(alignment: .leading, spacing: 8) {
+            IsleSectionHeader("WAREHOUSE", title: "倉庫裡的建築", trailing: "\(stored.count) 棟")
+            if isFull {
+                Text("島上 25 格已滿。先在島上點一棟建築「收回倉庫」，就能換這些上場。")
+                    .font(IsleTheme.body(12))
+                    .foregroundStyle(IsleTheme.mistSecondary)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(stored) { item in
+                        VStack(spacing: 6) {
+                            IsleMiniatureView(instance: item)
+                                .frame(width: 74, height: 92)
+                            Text(item.definition.name)
+                                .font(IsleTheme.display(12, weight: .semibold))
+                                .foregroundStyle(IsleTheme.foamIvory)
+                                .lineLimit(1)
+                            Button("擺上島") {
+                                HapticAlarmEngine.shared.playSuccessPulse()
+                                if store.placeFromWarehouse(id: item.id) {
+                                    warehouseMessage = "\(item.definition.name) 已擺上空島"
+                                }
+                            }
+                            .font(IsleTheme.display(12, weight: .bold))
+                            .foregroundStyle(isFull ? IsleTheme.mistSecondary : IsleTheme.deepOceanSlate)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(isFull ? IsleTheme.elevatedDeck : IsleTheme.islandMint)
+                            .clipShape(Capsule())
+                            .disabled(isFull)
+                        }
+                        .padding(10)
+                        .frame(width: 122)
+                        .background(IsleTheme.islandSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+            }
+            if let warehouseMessage {
+                Text(warehouseMessage)
+                    .font(IsleTheme.body(12, weight: .medium))
+                    .foregroundStyle(IsleTheme.islandMint)
+            }
+        }
+    }
+
     private var rarityOddsStrip: some View {
         let odds = IsleDropEngine.rarityOdds(
             focusMinutes: RuleEngine.todayFocusMinutes(in: store.state),
             streakDays: RuleEngine.currentStreakDays(in: store.state),
-            pityCounter: store.state.isleWorld.pityCounter
+            pityCounter: IsleDropEngine.effectivePityCounter(in: store.state.isleWorld)
         )
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -286,40 +334,71 @@ public struct IsleCatalogView: View {
             ForEach(filteredCatalog) { def in
                 let isUnlocked = discovered.contains(def.key)
                 let isRuined = store.state.isleWorld.buildings.contains { $0.buildingKey == def.key && $0.isRuined }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(isUnlocked ? IsleTheme.color(fromHex: def.secondaryHex) : IsleTheme.elevatedDeck)
-                            .frame(width: 28, height: 28)
-                            .overlay(
-                                Image(systemName: isRuined ? "flame.fill" : (isUnlocked ? "building.2.fill" : "lock.fill"))
-                                    .font(.caption)
-                                    .foregroundStyle(isRuined ? IsleTheme.cautionYellow : .white)
-                            )
-                        Spacer()
-                        Text(def.rarity.code)
-                            .font(IsleTheme.eyebrow(10, weight: .bold))
-                            .foregroundStyle(isUnlocked ? def.rarity.color : IsleTheme.mistSecondary)
-                    }
-                    Text(isUnlocked ? def.name : "？？？")
-                        .font(IsleTheme.display(15, weight: .bold))
-                        .foregroundStyle(isUnlocked ? IsleTheme.foamIvory : IsleTheme.mistSecondary)
-                        .lineLimit(1)
-                    Text(isUnlocked ? def.subtitle : def.unlockHint)
-                        .font(IsleTheme.body(11))
-                        .foregroundStyle(IsleTheme.mistSecondary)
-                        .lineLimit(2)
+                Button {
+                    HapticAlarmEngine.shared.playHardwareClick()
+                    detailTarget = def
+                } label: {
+                    catalogCard(def, isUnlocked: isUnlocked, isRuined: isRuined)
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-                .background(isRuined ? IsleTheme.breakingRed.opacity(0.16) : IsleTheme.islandSurface)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .strokeBorder(isUnlocked ? def.rarity.color.opacity(0.38) : IsleTheme.hairline, lineWidth: 0.7)
-                )
+                .buttonStyle(.plain)
+                .accessibilityLabel(isUnlocked ? "\(def.name)，\(def.rarity.label)" : "未解鎖建築，\(def.unlockHint)")
             }
         }
+    }
+
+    private func catalogCard(_ def: IsleBuildingDefinition, isUnlocked: Bool, isRuined: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            IsleMiniatureView(definition: def, silhouette: !isUnlocked, ruined: isRuined)
+                .padding(.top, 4)
+                .frame(maxWidth: .infinity)
+                .frame(height: 128)
+                .background(
+                    IsleMiniatureBackdrop()
+                        .opacity(isUnlocked ? 1 : 0.28)
+                )
+                .overlay(alignment: .topTrailing) {
+                    Text(def.rarity.code)
+                        .font(IsleTheme.eyebrow(10, weight: .bold))
+                        .foregroundStyle(isUnlocked ? def.rarity.color : IsleTheme.mistSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(IsleTheme.deepOceanSlate.opacity(0.82))
+                        .clipShape(Capsule())
+                        .padding(8)
+                }
+                .overlay(alignment: .topLeading) {
+                    if isRuined || !isUnlocked {
+                        Image(systemName: isRuined ? "flame.fill" : "lock.fill")
+                            .font(.caption2)
+                            .foregroundStyle(isRuined ? IsleTheme.cautionYellow : IsleTheme.mistSecondary)
+                            .padding(6)
+                            .background(IsleTheme.deepOceanSlate.opacity(0.82))
+                            .clipShape(Circle())
+                            .padding(8)
+                    }
+                }
+                .clipped()
+            VStack(alignment: .leading, spacing: 3) {
+                Text(isUnlocked ? def.name : "？？？")
+                    .font(IsleTheme.display(15, weight: .bold))
+                    .foregroundStyle(isUnlocked ? IsleTheme.foamIvory : IsleTheme.mistSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Text(isUnlocked ? def.subtitle : def.unlockHint)
+                    .font(IsleTheme.body(11))
+                    .foregroundStyle(IsleTheme.mistSecondary)
+                    .lineLimit(2, reservesSpace: true)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(12)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(isRuined ? IsleTheme.breakingRed.opacity(0.16) : IsleTheme.islandSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(isUnlocked ? def.rarity.color.opacity(0.38) : IsleTheme.hairline, lineWidth: 0.7)
+        )
     }
 }
 

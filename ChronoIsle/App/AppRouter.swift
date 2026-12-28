@@ -52,9 +52,16 @@ public final class AppRouter {
         presentEmergencySheet = true
     }
 
-    public func routeToEmergencyPassFromBreach(forAppID appID: UUID?) {
+    private func registerWebsiteTargetIfNeeded(from app: MonitoredApp?) {
+        guard let domain = app?.websiteDomain else { return }
+        _ = PhonebiaStore.shared.websiteTarget(forDomain: domain, register: true)
+    }
+
+    public func routeToEmergencyPassFromBreach(forAppID appID: UUID?, app: MonitoredApp? = nil) {
+        let breachedApp = app ?? AlarmCoordinator.shared.activeBreach?.app
         AlarmCoordinator.shared.dismissActiveBreach(outcome: .escalatedToEmergency)
         AlarmAudioEngine.shared.stop(restoreVolume: true)
+        registerWebsiteTargetIfNeeded(from: breachedApp)
         emergencyPreselectedAppID = appID
         emergencyFromActiveBreach = true
         presentEmergencySheet = true
@@ -77,14 +84,7 @@ public final class AppRouter {
             }
             let targetApp: MonitoredApp
             if let siteParam, !siteParam.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let domain = BlockedWebsite.normalizeDomain(siteParam)
-                let websiteName = "網站：\(domain)"
-                targetApp = store.findApp(named: websiteName) ?? MonitoredApp(
-                    name: websiteName,
-                    urlScheme: "https://\(domain)",
-                    symbolName: "globe",
-                    accentHex: "#DC2626"
-                )
+                targetApp = store.websiteTarget(forDomain: siteParam, register: false)
             } else if let appParam, let matched = store.findApp(named: appParam) {
                 targetApp = matched
             } else if let first = store.state.monitoredApps.first {
@@ -109,9 +109,8 @@ public final class AppRouter {
 
         case "emergency":
             if let siteParam, !siteParam.isEmpty {
-                let domain = BlockedWebsite.normalizeDomain(siteParam)
-                let matchedID = store.findApp(named: "網站：\(domain)")?.id
-                routeToSilentEmergencyPass(forAppID: matchedID)
+                let target = store.websiteTarget(forDomain: siteParam, register: true)
+                routeToSilentEmergencyPass(forAppID: target.id)
             } else {
                 let matchedID = appParam.flatMap { store.findApp(named: $0)?.id }
                 routeToSilentEmergencyPass(forAppID: matchedID)
