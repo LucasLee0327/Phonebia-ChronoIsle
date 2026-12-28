@@ -27,7 +27,7 @@ public enum Isle25DBuildingFactory {
                 let loaded = await Task.detached(priority: .userInitiated) { loadArt(instance, timeOfDay) }.value
                 guard let art, let loaded else { return }
                 show(loaded, in: art)
-                art.run(.fadeIn(withDuration: 0.18))
+                start(.fadeIn(withDuration: 0.18), on: art)
                 playLoop(in: art, instance: instance, timeOfDay: timeOfDay)
             }
         }
@@ -40,6 +40,11 @@ public enum Isle25DBuildingFactory {
             addBeacon(to: root, at: project(beacon), color: instance.definition.accentHex, strength: timeOfDay.windowGlowStrength)
         }
         return root
+    }
+
+    /// 在 Task 裡直接呼叫 `run` 會選到等動畫播完的 async 版本；重複動畫永遠播不完，所以從一般函式啟動。
+    private static func start(_ action: SKAction, on node: SKNode) {
+        node.run(action)
     }
 
     private static func loadArt(_ instance: IsleBuildingInstance, _ time: ResolvedTimeOfDay) -> Art? {
@@ -95,7 +100,7 @@ public enum Isle25DBuildingFactory {
             )
             root.removeAllChildren()
             root.addChild(sprite)
-            sprite.run(.repeatForever(.animate(with: textures, timePerFrame: loop.secondsPerFrame, resize: false, restore: false)))
+            start(.repeatForever(.animate(with: textures, timePerFrame: loop.secondsPerFrame, resize: false, restore: false)), on: sprite)
         }
     }
 
