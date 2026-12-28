@@ -1,0 +1,97 @@
+name: Branch Check (no release)
+
+# 只驗證 claude/** 開發分支：編譯、跑測試、拍模擬器截圖。
+# 唯讀權限：不會發布 Release、不會更新 apps.json，也不會推任何 commit。截圖放在該次執行的 Artifacts。
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths-ignore: ["docs/**", "README.md"]
+
+concurrency:
+  group: branch-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode & generate project
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_16*.app 2>/dev/null | sort -Vr | head -n 1)
+          [ -n "$XC" ] && sudo xcode-select -s "$XC"
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Unit tests
+        run: |
+          SIM_UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          for rt, devs in json.load(sys.stdin)['devices'].items():
+              if 'iOS' in rt:
+                  for d in devs:
+                      if d.get('isAvailable') and 'iPhone' in d['name']:
+                          print(d['udid']); sys.exit(0)
+          sys.exit(1)
+          ")
+          echo "SIM_UDID=$SIM_UDID" >> "$GITHUB_ENV"
+          set +e
+          xcodebuild test -project ChronoIsle.xcodeproj -scheme ChronoIsle \
+            -destination "id=$SIM_UDID" -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY="" \
+            > build.log 2>&1
+          STATUS=$?
+          # 每個 step 最多 10 則註解，因此把所有錯誤彙整成單一註解。
+          python3 - <<'PY'
+          import re
+          seen = []
+          for line in open('build.log', errors='replace'):
+              if re.search(r'(: error: |^error: |Fatal error|Test Case .* failed)', line):
+                  line = line.strip().replace('/Users/runner/work/Phonebia-ChronoIsle/Phonebia-ChronoIsle/', '')
+                  if line not in seen: seen.append(line)
+          for i in range(0, min(len(seen), 80), 20):
+              print('::error::' + '%0A'.join(s.replace('%', '%25') for s in seen[i:i+20]))
+          PY
+          grep -E "Executed [0-9]+ tests" build.log | tail -n 1 | sed 's/^/::notice::/'
+          tail -n 60 build.log
+          exit $STATUS
+
+      - name: Simulator screenshots
+        run: |
+          APP=build/DerivedData/Build/Products/Debug-iphonesimulator/ChronoIsle.app
+          mkdir -p build/screenshots
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b || true
+          xcrun simctl status_bar "$SIM_UDID" override --time 9:41 --batteryLevel 100 --batteryState charged || true
+          xcrun simctl install "$SIM_UDID" "$APP"
+          for screen in $(cat .github/preview-screens.txt); do
+            xcrun simctl launch --terminate-running-process "$SIM_UDID" com.phonebia.isle --preview-screen "$screen" || true
+            sleep 6
+            xcrun simctl io "$SIM_UDID" screenshot "/tmp/$screen.png" || true
+            [ -f "/tmp/$screen.png" ] && sips -Z 1300 -s format jpeg -s formatOptions 72 "/tmp/$screen.png" --out "build/screenshots/$screen.jpg" >/dev/null
+          done
+          ls -lh build/screenshots
+
+      - name: Release compile (device SDK)
+        if: contains(github.event.head_commit.message, '[release-check]')
+        run: |
+          xcodebuild build -project ChronoIsle.xcodeproj -scheme ChronoIsle -configuration Release \
+            -sdk iphoneos -derivedDataPath build/Release \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY="" > release.log 2>&1 \
+            || { grep -E "error: " release.log | sort -u | head -n 10 | sed 's/^/::error::/'; exit 1; }
+          echo "::notice::Release build succeeded"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: build/screenshots
+          if-no-files-found: ignore
