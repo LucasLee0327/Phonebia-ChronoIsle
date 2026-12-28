@@ -22,8 +22,32 @@ nonisolated private struct ChronoIsleAlarmMetadata: AlarmMetadata {
 public final class AlarmKitScheduler {
     public static let shared = AlarmKitScheduler()
 
-    private var scheduledFilmingAlarmID: UUID?
-    private var scheduledPassAlarmIDs: [UUID: UUID] = [:]
+    // 存進 UserDefaults：App 被系統收掉再重開後，仍找得到先前排好的鬧鐘來取消
+    private static let filmingIDKey = "chronoisle.alarmkit.build.id"
+    private static let passIDsKey = "chronoisle.alarmkit.pass.ids"
+
+    private var scheduledFilmingAlarmID: UUID? {
+        get { UserDefaults.standard.string(forKey: Self.filmingIDKey).flatMap(UUID.init(uuidString:)) }
+        set { UserDefaults.standard.set(newValue?.uuidString, forKey: Self.filmingIDKey) }
+    }
+
+    private var scheduledPassAlarmIDs: [UUID: UUID] {
+        get {
+            let raw = UserDefaults.standard.dictionary(forKey: Self.passIDsKey) as? [String: String] ?? [:]
+            return Dictionary(uniqueKeysWithValues: raw.compactMap { key, value in
+                guard let app = UUID(uuidString: key), let alarm = UUID(uuidString: value) else { return nil }
+                return (app, alarm)
+            })
+        }
+        set {
+            let raw = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.uuidString, $0.value.uuidString) })
+            UserDefaults.standard.set(raw, forKey: Self.passIDsKey)
+        }
+    }
+
+    /// 每次排程／取消就換新：等待授權視窗期間若已停工，回來時會發現不符而作廢。
+    private var filmingRequest = UUID()
+    private var passRequests: [UUID: UUID] = [:]
 
     private init() {}
 
@@ -48,15 +72,17 @@ public final class AlarmKitScheduler {
         }
 
         cancelFilmingCompletion()
+        let request = filmingRequest
 
         #if canImport(AlarmKit)
         if !isRunningTests, #available(iOS 26.0, *) {
             if await scheduleViaAlarmKit(
                 duration: remaining,
-                alertTitle: "《\(session.title)》已殺青！",
+                alertTitle: "《\(session.title)》完工！",
                 category: "filming",
                 label: session.title,
                 tintColor: IsleTheme.kodakGold,
+                isStillWanted: { [weak self] in self?.filmingRequest == request },
                 assignID: { [weak self] id in
                     self?.scheduledFilmingAlarmID = id
                 }
@@ -66,11 +92,11 @@ public final class AlarmKitScheduler {
         }
         #endif
 
-        if !isRunningTests {
+        if !isRunningTests, filmingRequest == request {
             scheduleFallbackNotification(
                 identifier: "chronoisle.filming.complete",
-                title: "《\(session.title)》已殺青",
-                body: "恭喜完成 \(session.durationMinutes) 分鐘深度開拍，回到 Chrono Isle 檢視今晚膠捲曝光！",
+                title: "《\(session.title)》完工",
+                body: "恭喜完成 \(session.durationMinutes) 分鐘專注，禮盒已空投，回 Chrono Isle 拆開看看！",
                 inSeconds: remaining
             )
         }
@@ -78,6 +104,7 @@ public final class AlarmKitScheduler {
     }
 
     public func cancelFilmingCompletion() {
+        filmingRequest = UUID()
         #if canImport(AlarmKit)
         if !isRunningTests, #available(iOS 26.0, *), let id = scheduledFilmingAlarmID {
             try? AlarmManager.shared.cancel(id: id)
@@ -99,6 +126,8 @@ public final class AlarmKitScheduler {
         }
 
         cancelPassExpiry(appID: pass.appID)
+        let request = UUID()
+        passRequests[pass.appID] = request
 
         #if canImport(AlarmKit)
         if !isRunningTests, #available(iOS 26.0, *) {
@@ -108,6 +137,7 @@ public final class AlarmKitScheduler {
                 category: "emergencyPass",
                 label: pass.appName,
                 tintColor: IsleTheme.safelightRed,
+                isStillWanted: { [weak self] in self?.passRequests[pass.appID] == request },
                 assignID: { [weak self] id in
                     self?.scheduledPassAlarmIDs[pass.appID] = id
                 }
@@ -121,6 +151,7 @@ public final class AlarmKitScheduler {
     }
 
     public func cancelPassExpiry(appID: UUID) {
+        passRequests[appID] = nil
         #if canImport(AlarmKit)
         if !isRunningTests, #available(iOS 26.0, *), let id = scheduledPassAlarmIDs.removeValue(forKey: appID) {
             try? AlarmManager.shared.cancel(id: id)
@@ -133,6 +164,7 @@ public final class AlarmKitScheduler {
     }
 
     public func cancelAllPassExpiries() {
+        passRequests.removeAll()
         #if canImport(AlarmKit)
         if !isRunningTests, #available(iOS 26.0, *) {
             for id in scheduledPassAlarmIDs.values {
@@ -151,6 +183,7 @@ public final class AlarmKitScheduler {
         category: String,
         label: String,
         tintColor: Color,
+        isStillWanted: () -> Bool,
         assignID: (UUID) -> Void
     ) async -> Bool {
         let manager = AlarmManager.shared
@@ -165,13 +198,14 @@ public final class AlarmKitScheduler {
                 authorized = false
             }
             guard authorized else { return false }
+            guard isStillWanted() else { return true }
 
             let alertPresentation = AlarmPresentation.Alert(
                 title: LocalizedStringResource(stringLiteral: alertTitle),
                 stopButton: AlarmButton(
-                    text: "回到片場",
+                    text: "回到島上",
                     textColor: .white,
-                    systemImageName: "camera.aperture"
+                    systemImageName: "gift.fill"
                 )
             )
             let attributes = AlarmAttributes(
@@ -188,6 +222,10 @@ public final class AlarmKitScheduler {
                 sound: .default
             )
             _ = try await manager.schedule(id: alarmID, configuration: config)
+            guard isStillWanted() else {
+                try? manager.cancel(id: alarmID)
+                return true
+            }
             assignID(alarmID)
             return true
         } catch {

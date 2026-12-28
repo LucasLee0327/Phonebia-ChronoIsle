@@ -89,6 +89,11 @@ public enum FlashcardImporter {
     // MARK: - Encoding Detection (UTF-8 BOM -> UTF-8 -> Big5/HKSCS -> CP950)
 
     public static func decodeTextWithTraditionalChineseFallback(_ data: Data) -> String? {
+        // Excel「Unicode 文字」是帶 BOM 的 UTF-16，先認 BOM 才不會被當成 Big5 亂碼。
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]),
+           let utf16 = String(data: data, encoding: .utf16) {
+            return utf16.hasPrefix("\u{FEFF}") ? String(utf16.dropFirst()) : utf16
+        }
         if let utf8 = String(data: data, encoding: .utf8) {
             if utf8.hasPrefix("\u{FEFF}") {
                 return String(utf8.dropFirst())
@@ -371,10 +376,11 @@ public enum FlashcardImporter {
         let dbURL: URL
         if fm.fileExists(atPath: anki21.path) {
             dbURL = anki21
+        } else if fm.fileExists(atPath: anki21b.path) {
+            // 新版 Anki 會附一個只含「請更新 Anki」假卡的 collection.anki2，必須先擋下來。
+            throw FlashcardImportError.unsupportedAnki21bFormat
         } else if fm.fileExists(atPath: anki2.path) {
             dbURL = anki2
-        } else if fm.fileExists(atPath: anki21b.path) {
-            throw FlashcardImportError.unsupportedAnki21bFormat
         } else {
             throw FlashcardImportError.invalidArchive("壓縮檔內找不到 Anki 資料庫（collection.anki21 / collection.anki2）")
         }
@@ -477,10 +483,12 @@ public enum FlashcardImporter {
         s = s.replacingOccurrences(of: "\\[sound:[^\\]]+\\]", with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: "&nbsp;", with: " ")
-        s = s.replacingOccurrences(of: "&amp;", with: "&")
         s = s.replacingOccurrences(of: "&lt;", with: "<")
         s = s.replacingOccurrences(of: "&gt;", with: ">")
         s = s.replacingOccurrences(of: "&quot;", with: "\"")
+        s = s.replacingOccurrences(of: "&#39;", with: "'")
+        // &amp; 必須最後處理，否則 "&amp;lt;" 會被解碼兩次。
+        s = s.replacingOccurrences(of: "&amp;", with: "&")
         return s
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }

@@ -19,6 +19,7 @@ public struct AlarmStudioView: View {
     @State private var showAudioImporter: Bool = false
     @State private var showMediaImporter: Bool = false
     @State private var pickedPhotoItems: [PhotosPickerItem] = []
+    @State private var audioErrorMessage: String?
 
     @State private var showExtremeWarning: Bool = false
     @State private var pendingExtremeSound: AlarmSoundProfile?
@@ -53,7 +54,7 @@ public struct AlarmStudioView: View {
                     }
                 }
                 .background(IsleTheme.cinemaObsidian.ignoresSafeArea())
-                .navigationTitle("導演聲畫彈藥庫")
+                .navigationTitle("警報聲畫庫")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -130,7 +131,7 @@ public struct AlarmStudioView: View {
                 .foregroundStyle(IsleTheme.kodakGold)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
-                Text("L0–L1 僅場記板震動，L2 以上倒數歸零後才會引爆音效與背景")
+                Text("L0–L1 僅輕拍震動，L2 以上倒數歸零後才會引爆音效與背景")
                     .font(IsleTheme.body(13, weight: .semibold))
                     .foregroundStyle(IsleTheme.ivoryInk)
                 Text("自錄黑歷史吐槽 ＋ 隨機梗圖輪播，是最能打破大拇指麻木的組合。")
@@ -154,7 +155,7 @@ public struct AlarmStudioView: View {
         VStack(alignment: .leading, spacing: 12) {
             EditorialSectionHeader(
                 "CUSTOM AUDIO",
-                title: "導演自錄吐槽／迷因音檔庫",
+                title: "自錄吐槽／迷因音檔庫",
                 trailing: settings.soundProfile == .customAudio ? "啟用中" : "未選用"
             )
 
@@ -307,11 +308,21 @@ public struct AlarmStudioView: View {
             allowedContentTypes: [.audio],
             allowsMultipleSelection: false
         ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                if let item = try? CustomAudioRecorder.shared.importAudioFile(from: url) {
-                    store.addCustomSound(item, selectImmediately: true)
-                }
+            do {
+                guard let url = try result.get().first else { return }
+                let item = try CustomAudioRecorder.shared.importAudioFile(from: url)
+                store.addCustomSound(item, selectImmediately: true)
+            } catch {
+                audioErrorMessage = "這個檔案無法當作警報音：\(error.localizedDescription)"
             }
+        }
+        .alert("音效匯入失敗", isPresented: Binding(
+            get: { audioErrorMessage != nil },
+            set: { if !$0 { audioErrorMessage = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(audioErrorMessage ?? "")
         }
     }
 
@@ -555,18 +566,14 @@ public struct AlarmStudioView: View {
             allowsMultipleSelection: true
         ) { result in
             if case .success(let urls) = result {
-                var importedAny = false
+                mediaErrorMessage = nil
                 for url in urls {
                     do {
                         let item = try CustomMediaManager.importMediaFile(from: url)
                         store.addCustomMedia(item, selectImmediately: !settings.customMediaShuffleEnabled)
-                        importedAny = true
                     } catch {
                         mediaErrorMessage = "圖片匯入失敗：\(error.localizedDescription)"
                     }
-                }
-                if importedAny {
-                    mediaErrorMessage = nil
                 }
             }
         }
@@ -941,7 +948,7 @@ public struct AlarmStudioView: View {
             EditorialSectionHeader("LIVE REHEARSAL", title: "全螢幕實戰試拉預覽", trailing: "L\(selectedTestLevel)")
 
             Picker("試拉等級", selection: $selectedTestLevel) {
-                Text("L1 場記板").tag(1)
+                Text("L1 輕拍提醒").tag(1)
                 Text("L2 引爆").tag(2)
                 Text("L3 燒熔").tag(3)
                 Text("L4 鎖死").tag(4)
@@ -983,21 +990,17 @@ public struct AlarmStudioView: View {
     }
 
     private func handlePickedPhotoItems(_ items: [PhotosPickerItem]) async {
-        var loadedAny = false
+        if !items.isEmpty { mediaErrorMessage = nil }
         for (idx, item) in items.enumerated() {
             do {
                 if let data = try await item.loadTransferable(type: Data.self) {
                     let suffix = items.count > 1 ? " #\(idx + 1)" : ""
                     let saved = try CustomMediaManager.saveMediaData(data, suggestedName: "相簿媒體\(suffix)")
                     store.addCustomMedia(saved, selectImmediately: !settings.customMediaShuffleEnabled)
-                    loadedAny = true
                 }
             } catch {
                 mediaErrorMessage = "無法載入選取的圖片：\(error.localizedDescription)"
             }
-        }
-        if loadedAny {
-            mediaErrorMessage = nil
         }
         pickedPhotoItems = []
     }

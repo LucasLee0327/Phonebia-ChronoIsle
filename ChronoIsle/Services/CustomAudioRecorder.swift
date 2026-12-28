@@ -144,7 +144,13 @@ public final class CustomAudioRecorder {
         }
         try FileManager.default.copyItem(at: securityScopedURL, to: destination)
 
-        let player = try AVAudioPlayer(contentsOf: destination)
+        let player: AVAudioPlayer
+        do {
+            player = try AVAudioPlayer(contentsOf: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
         let duration = max(1.0, player.duration)
         let baseName = securityScopedURL.deletingPathExtension().lastPathComponent
         let cleanName = baseName.trimmingCharacters(in: .whitespacesAndNewlines)

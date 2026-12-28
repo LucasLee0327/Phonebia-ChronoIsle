@@ -95,9 +95,13 @@ public enum CustomMediaManager {
         let count = CGImageSourceGetCount(source)
         guard count > 0 else { return nil }
 
+        // 長 GIF 全部解成大圖會吃掉數百 MB 而閃退，所以依張數把總量壓在約 96 MB 內。
+        let frameBudget = Double(96 * 1_048_576) / 4.0 / Double(count)
+        let boundedPixelSize = min(max(64, maxPixelSize), max(64, Int(frameBudget.squareRoot())))
+
         let thumbOptions: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelSize),
+            kCGImageSourceThumbnailMaxPixelSize: boundedPixelSize,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true
         ]
@@ -127,7 +131,7 @@ public enum CustomMediaManager {
             firstImage: UIImage(cgImage: firstFrame)
         )
 
-        if gifCache.count > 24 {
+        if gifCache.count >= 4 {
             gifCache.removeAll()
         }
         gifCache[cacheKey] = decoded
