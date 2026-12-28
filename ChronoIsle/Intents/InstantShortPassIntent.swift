@@ -28,6 +28,13 @@ public struct InstantShortPassIntent: AppIntent {
             return .result(value: "找不到受控 App")
         }
 
+        switch PurposeGate.quickPassStatus(for: app, in: store.state) {
+        case .available: break
+        case .usedUp: return .result(value: "今天的快速通行次數用完了，請到 Chrono Isle 申請一般通行")
+        case .justBreached: return .result(value: "剛剛才被攔下，請到 Chrono Isle 申請一般通行")
+        case .disabled: return .result(value: "極速短時通行目前已停用")
+        }
+
         let pass = store.issueInstantShortPass(for: app)
         NotificationService.shared.scheduleEmergencyPassExpiryNotifications(for: pass, strictMode: false)
         let minutes = max(1, min(3, store.state.emergencyConfig.instantPassDurationMinutes))

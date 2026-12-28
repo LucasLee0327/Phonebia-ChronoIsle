@@ -30,17 +30,17 @@ public struct IsleAftermathView: View {
                 }
 
                 VStack(spacing: 10) {
-                    Text("ISLAND SECURED · 奇蹟島守住")
+                    Text("這次守住了")
                         .font(IsleTheme.eyebrow(11, weight: .bold))
                         .foregroundStyle(IsleTheme.islandMint)
                         .tracking(1.6)
 
-                    Text("第 \(summary.todayBlockedCount) 次守住島嶼主導權")
+                    Text("今天第 \(summary.todayBlockedCount) 次守住自己")
                         .font(IsleTheme.display(24, weight: .bold))
                         .foregroundStyle(IsleTheme.foamIvory)
                         .multilineTextAlignment(.center)
 
-                    Text("已成功避開「\(summary.app.name)」（耗時 \(summary.exposureSeconds) 秒）。")
+                    Text("花了 \(summary.exposureSeconds) 秒，沒有掉進 \(summary.app.name)。")
                         .font(IsleTheme.body(14))
                         .foregroundStyle(IsleTheme.mistSecondary)
                         .multilineTextAlignment(.center)
@@ -68,11 +68,11 @@ public struct IsleAftermathView: View {
                 .buttonStyle(IsleActionButtonStyle())
 
                 Button {
-                    let appID = summary.app.id
+                    let app = summary.app
                     coordinator.clearAftermath()
-                    router.routeToEmergencyPassFromBreach(forAppID: appID)
+                    router.routeToEmergencyPassFromBreach(forAppID: app.id, app: app)
                 } label: {
-                    Text("若確有急事，轉入高摩擦審核通道（強制 ≥30 秒）")
+                    Text("真的有急事：申請緊急通行（至少等 30 秒）")
                         .font(IsleTheme.body(12))
                         .foregroundStyle(IsleTheme.mistSecondary)
                         .underline()

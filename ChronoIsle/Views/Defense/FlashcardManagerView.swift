@@ -47,6 +47,7 @@ public struct FlashcardManagerView: View {
                         if let paste = UIPasteboard.general.string {
                             clipboardText = paste
                         }
+                        importErrorDetail = nil
                         showClipboardSheet = true
                     } label: {
                         Label("剪貼簿貼上", systemImage: "doc.on.clipboard")
@@ -137,6 +138,12 @@ public struct FlashcardManagerView: View {
                     .background(IsleTheme.elevatedReel)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
 
+                if let importErrorDetail {
+                    Text(importErrorDetail)
+                        .font(.caption)
+                        .foregroundStyle(IsleTheme.safelightRed)
+                }
+
                 Button {
                     do {
                         let parsed = try FlashcardImporter.parseDelimitedText(
@@ -178,7 +185,16 @@ public struct FlashcardManagerView: View {
     }
 
     private func handleFileImportResult(_ result: Result<[URL], Error>) {
-        guard case .success(let urls) = result, let url = urls.first else { return }
+        importNotice = nil
+        let url: URL
+        switch result {
+        case .success(let urls):
+            guard let first = urls.first else { return }
+            url = first
+        case .failure(let error):
+            importErrorDetail = "無法開啟檔案：\(error.localizedDescription)"
+            return
+        }
         do {
             let parsed = try FlashcardImporter.importFile(at: url)
             store.addOrMergeFlashcardDeck(

@@ -68,6 +68,8 @@ public final class HapticAlarmEngine {
     }
 
     private func firePulse(profile: AlarmSoundProfile) {
+        // 來電或背景會讓引擎停掉並被清空，每次震動前先確保它還在。
+        prepareEngineIfNeeded()
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics,
               let engine else {
             let fallback = UIImpactFeedbackGenerator(style: .medium)
@@ -205,6 +207,8 @@ public final class HapticAlarmEngine {
     }
 
     private func fireMaxSilentPulse() {
+        // 來電或背景會讓引擎停掉並被清空，每次震動前先確保它還在。
+        prepareEngineIfNeeded()
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics,
               let engine else {
             let fallback = UIImpactFeedbackGenerator(style: .heavy)

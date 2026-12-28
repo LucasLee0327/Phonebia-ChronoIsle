@@ -2,6 +2,11 @@
   const STORAGE_KEY = "phonebia_state";
   const SYNC_HASH_PREFIX = "#phonebia_sync=";
   const HOST_ID = "phonebia-web-shield-root";
+  // 同步頁固定開在這個網址；其他網站就算帶著同樣的 hash 也不能改寫封鎖規則
+  const SYNC_HOST = "github.com";
+  const SYNC_PATH_PREFIX = "/lucaslee0327/";
+  // 目前蓋在頁面上的內容：同一條封鎖不重畫，同步確認不被輪詢蓋掉
+  let mountedKey = "";
   let lastTriggeredKey = "";
   let lastTriggeredAt = 0;
 
@@ -91,9 +96,24 @@
   function removeShieldOverlay() {
     const existing = document.getElementById(HOST_ID);
     if (existing) existing.remove();
+    mountedKey = "";
   }
 
-  function mountOverlay(htmlContent) {
+  function isMounted(key) {
+    return mountedKey === key && Boolean(document.getElementById(HOST_ID));
+  }
+
+  function isTrustedSyncPage() {
+    return window.location.protocol === "https:"
+      && window.location.hostname.toLowerCase() === SYNC_HOST
+      && window.location.pathname.toLowerCase().startsWith(SYNC_PATH_PREFIX);
+  }
+
+  function isValidPayload(payload) {
+    return Boolean(payload) && typeof payload === "object" && Array.isArray(payload.websites);
+  }
+
+  function mountOverlay(key, htmlContent) {
     const attach = () => {
       const target = document.documentElement || document.body;
       if (!target) {
@@ -107,6 +127,7 @@
       const shadow = host.attachShadow({ mode: "open" });
       shadow.innerHTML = htmlContent;
       target.appendChild(host);
+      mountedKey = key;
     };
     attach();
   }
@@ -123,7 +144,11 @@
     const enabledCount = Array.isArray(payload.websites)
       ? payload.websites.filter((w) => w.isEnabled).length
       : 0;
-    mountOverlay(`
+    const returnTo = normalizeDomain(payload.returnTo);
+    const returnLink = /^[a-z0-9.-]+$/.test(returnTo)
+      ? `<a class="btn" href="https://${returnTo}">前往 ${returnTo}</a>`
+      : "";
+    mountOverlay("sync", `
       <style>
         :host { all: initial; }
         .wrap {
@@ -156,24 +181,28 @@
           background: #D9A74A; color: #0B0B0A;
           font-weight: 800; font-size: 15px; text-decoration: none;
         }
+        .btn-quiet { margin-top: 10px; background: #1F1D1A; color: #9B958C; }
       </style>
       <div class="wrap">
         <div class="card">
           <div class="tag">SAFARI SYNC COMPLETE</div>
           <h1>Chrono Isle 網站規則同步成功</h1>
           <p>已寫入 ${enabledCount} 個啟用中的封鎖網域與最新排程設定。現在您可以返回 Chrono Isle。</p>
-          <a class="btn" href="phonebiaisle://synced">返回 Chrono Isle</a>
+          ${returnLink}
+          <a class="btn${returnLink ? " btn-quiet" : ""}" href="phonebiaisle://synced">返回 Chrono Isle</a>
         </div>
       </div>
     `);
   }
 
   function showBlockedScreen(state, match) {
+    const domain = normalizeDomain(match.site.domain);
+    const key = "block:" + domain + ":" + match.ruleTitle;
+    if (isMounted(key)) return;
     try {
       window.stop();
     } catch (_) {}
 
-    const domain = normalizeDomain(match.site.domain);
     const quotes = Array.isArray(state.quotes) && state.quotes.length > 0
       ? state.quotes
       : ["非開放時段，請先放下手機"];
@@ -181,7 +210,7 @@
     const alarmURL = "phonebiaisle://alarm?site=" + encodeURIComponent(domain);
     const emergencyURL = "phonebiaisle://emergency?site=" + encodeURIComponent(domain);
 
-    mountOverlay(`
+    mountOverlay(key, `
       <style>
         :host { all: initial; }
         .wrap {
@@ -272,7 +301,7 @@
 
   async function handleSyncIfPresent() {
     const hash = window.location.hash || "";
-    if (!hash.startsWith(SYNC_HASH_PREFIX)) return false;
+    if (!hash.startsWith(SYNC_HASH_PREFIX) || !isTrustedSyncPage()) return false;
 
     const encoded = hash.slice(SYNC_HASH_PREFIX.length);
     if (!encoded) return false;
@@ -280,7 +309,7 @@
     try {
       const jsonString = decodeBase64UrlUTF8(encoded);
       const payload = JSON.parse(jsonString);
-      if (payload && typeof payload === "object") {
+      if (isValidPayload(payload)) {
         await browser.storage.local.set({ [STORAGE_KEY]: payload });
         showSyncConfirmation(payload);
         try {
@@ -296,7 +325,7 @@
 
   async function evaluateCurrentPage() {
     const didSync = await handleSyncIfPresent();
-    if (didSync) return;
+    if (didSync || isMounted("sync")) return;
 
     const host = window.location.hostname || "";
     if (!host) return;

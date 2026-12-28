@@ -49,6 +49,8 @@ public struct EmergencyConfig: Codable, Hashable, Sendable {
     public var instantPassDurationMinutes: Int
     public var strictPassExpiryAlarm: Bool
     public var autoRevokePassOnAppClose: Bool
+    /// 免等待的快速通行每天最多幾次；沒有上限就等於沒有封鎖。
+    public var dailyInstantPassLimit: Int
 
     public init(
         cooldownSeconds: Int = 25,
@@ -63,7 +65,8 @@ public struct EmergencyConfig: Codable, Hashable, Sendable {
         instantPassEnabled: Bool = true,
         instantPassDurationMinutes: Int = 2,
         strictPassExpiryAlarm: Bool = true,
-        autoRevokePassOnAppClose: Bool = false
+        autoRevokePassOnAppClose: Bool = false,
+        dailyInstantPassLimit: Int = 3
     ) {
         self.cooldownSeconds = cooldownSeconds
         self.frictionMode = frictionMode
@@ -78,6 +81,23 @@ public struct EmergencyConfig: Codable, Hashable, Sendable {
         self.instantPassDurationMinutes = max(1, min(3, instantPassDurationMinutes))
         self.strictPassExpiryAlarm = strictPassExpiryAlarm
         self.autoRevokePassOnAppClose = autoRevokePassOnAppClose
+        self.dailyInstantPassLimit = max(1, min(10, dailyInstantPassLimit))
+    }
+
+    /// 封鎖時段內只能改得更嚴，這裡判斷新設定有沒有任何一項變鬆。
+    public func isAtLeastAsStrict(as other: EmergencyConfig) -> Bool {
+        (frictionMode.requiresHold || !other.frictionMode.requiresHold)
+            && (frictionMode.requiresPhrase || !other.frictionMode.requiresPhrase)
+            && cooldownSeconds >= other.cooldownSeconds
+            && holdDurationSeconds >= other.holdDurationSeconds
+            && (availablePassDurationsMinutes.max() ?? 0) <= (other.availablePassDurationsMinutes.max() ?? 0)
+            && (dailyQuotaEnabled || !other.dailyQuotaEnabled)
+            && (dailyFreeQuota <= other.dailyFreeQuota || !other.dailyQuotaEnabled)
+            && (escalateCooldownWhenOverQuota || !other.escalateCooldownWhenOverQuota)
+            && (!instantPassEnabled || other.instantPassEnabled)
+            && instantPassDurationMinutes <= other.instantPassDurationMinutes
+            && dailyInstantPassLimit <= other.dailyInstantPassLimit
+            && (strictPassExpiryAlarm || !other.strictPassExpiryAlarm)
     }
 
     public init(from decoder: Decoder) throws {
@@ -97,6 +117,8 @@ public struct EmergencyConfig: Codable, Hashable, Sendable {
         self.instantPassDurationMinutes = max(1, min(3, rawMinutes))
         self.strictPassExpiryAlarm = try container.decodeIfPresent(Bool.self, forKey: .strictPassExpiryAlarm) ?? defaults.strictPassExpiryAlarm
         self.autoRevokePassOnAppClose = try container.decodeIfPresent(Bool.self, forKey: .autoRevokePassOnAppClose) ?? defaults.autoRevokePassOnAppClose
+        let rawLimit = try container.decodeIfPresent(Int.self, forKey: .dailyInstantPassLimit) ?? defaults.dailyInstantPassLimit
+        self.dailyInstantPassLimit = max(1, min(10, rawLimit))
     }
 
     public static let presetReasons: [String] = [

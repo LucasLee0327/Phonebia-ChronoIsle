@@ -40,9 +40,13 @@ public struct DefenseStudioView: View {
                                 case .appsAndWeb:
                                     RulesView(embeddedMode: .appsAndWebsites)
                                 case .schedules:
-                                    escalationPreviewCard
-                                    EditorialRule()
                                     RulesView(embeddedMode: .schedules)
+                                    DisclosureGroup("進階：警報怎麼升級") {
+                                        escalationPreviewCard.padding(.top, 12)
+                                    }
+                                    .font(IsleTheme.body(14, weight: .semibold))
+                                    .foregroundStyle(IsleTheme.silverHalideSecondary)
+                                    .tint(IsleTheme.silverHalideSecondary)
                                 case .directorMedia:
                                     AlarmStudioView(isEmbedded: true)
                                 case .costAndRedirect:
@@ -83,9 +87,9 @@ public struct DefenseStudioView: View {
         let level = store.state.escalationState.currentLevel
         return VStack(alignment: .leading, spacing: 14) {
             EditorialSectionHeader(
-                "ESCALATION L0-L4",
-                title: "防麻木階梯與破戒演出",
-                trailing: "CURRENT L\(level)"
+                "ESCALATION",
+                title: "短時間內越常破戒，警報越強",
+                trailing: "目前 L\(level)"
             )
 
             HStack(spacing: 6) {
@@ -109,9 +113,9 @@ public struct DefenseStudioView: View {
             }
 
             VStack(spacing: 12) {
-                Toggle("啟用 30m 累加防麻木升級（L0–L4）", isOn: settingsBinding(\.escalationEnabled))
-                Toggle("L2+ 啟用 2.0 秒社死倒數引爆條", isOn: settingsBinding(\.detonationCountdownEnabled))
-                Toggle("夜間 Quiet Hours（23:00–07:00）僅震動不響鈴", isOn: Binding(
+                Toggle("30 分鐘內重複破戒就升級", isOn: settingsBinding(\.escalationEnabled))
+                Toggle("響之前給我 2 秒反悔", isOn: settingsBinding(\.detonationCountdownEnabled))
+                Toggle("夜間（23:00–07:00）只震動", isOn: Binding(
                     get: { store.state.alarmSettings.quietHours.isEnabled },
                     set: { val in
                         var s = store.state.alarmSettings
@@ -119,8 +123,8 @@ public struct DefenseStudioView: View {
                         store.updateAlarmSettings(s)
                     }
                 ))
-                Toggle("L2+ 顯示片場娛樂頭條速報（小報風格）", isOn: settingsBinding(\.showTabloidHeadlines))
-                Toggle("啟用 L4 最高警戒鎖定（Opt-in）", isOn: settingsBinding(\.l4OptInEnabled))
+                Toggle("顯示小報頭條", isOn: settingsBinding(\.showTabloidHeadlines))
+                Toggle("開啟最高級 L4（要掃實體 QR Code）", isOn: settingsBinding(\.l4OptInEnabled))
             }
             .font(IsleTheme.body(14, weight: .regular))
             .foregroundStyle(IsleTheme.ivoryInk)
@@ -157,7 +161,7 @@ public struct DefenseStudioView: View {
                 trailing: "180s 雙倍充能"
             )
 
-            Text("點擊攔截頁「改去讀書」將立刻停止警報並跳轉學習 App；停留滿 180 秒返回可獲雙倍充能並撕除 L3 NG 封條（每日上限 3 次）。")
+            Text("點擊攔截頁「改去讀書」將立刻停止警報並跳轉學習 App；停留滿 180 秒返回可獲雙倍充能並免費重建 L3 廢墟（每日上限 3 次）。")
                 .font(IsleTheme.body(12, weight: .regular))
                 .foregroundStyle(IsleTheme.silverHalideSecondary)
                 .lineSpacing(3)

@@ -17,7 +17,7 @@ public struct ActiveBreachSession: Identifiable, Hashable, Sendable {
     public let detonationMode: DetonationOutputMode
     public let activeFocusTitle: String?
     public let weeklyAppBreachCount: Int
-    public let ruinedBuildingName: String?
+    public var ruinedBuildingName: String?
 
     public init(
         id: UUID,
@@ -82,6 +82,8 @@ public final class AlarmCoordinator {
     public private(set) var isAlarmSounding: Bool = false
     public private(set) var isAudioMutedForTask: Bool = false
     public private(set) var backgroundedBreachAt: Date?
+    /// 使用者按了「放下手機」：聲音先停，離開畫面就算守住。
+    public private(set) var isPuttingPhoneDown: Bool = false
 
     private var graceTimer: Timer?
     private var audioBurstTimer: Timer?
@@ -132,11 +134,6 @@ public final class AlarmCoordinator {
             effectiveLevel = 1
         }
 
-        var ruinedName: String?
-        if effectiveLevel >= 3 {
-            ruinedName = store.ruinLatestBuildingFromBreach(at: now)?.definition.name
-        }
-
         let detonationMode = AudioRouteDetector.resolveDetonationMode(
             isHeadphoneConnected: AudioRouteDetector.isHeadphoneOrBluetoothConnected(),
             headphoneAutoSilentHaptic: settings.headphoneAutoSilentHaptic,
@@ -185,7 +182,7 @@ public final class AlarmCoordinator {
             detonationMode: detonationMode,
             activeFocusTitle: focusTitle,
             weeklyAppBreachCount: weeklyCount,
-            ruinedBuildingName: ruinedName
+            ruinedBuildingName: nil
         )
         beginSession(session, settings: settings)
     }
@@ -203,11 +200,6 @@ public final class AlarmCoordinator {
         }
 
         let effectiveLevel = max(2, store.state.escalationState.currentLevel)
-        var ruinedName: String?
-        if effectiveLevel >= 3 {
-            ruinedName = store.ruinLatestBuildingFromBreach(at: now)?.definition.name
-        }
-
         let detonationMode = AudioRouteDetector.resolveDetonationMode(
             isHeadphoneConnected: AudioRouteDetector.isHeadphoneOrBluetoothConnected(),
             headphoneAutoSilentHaptic: settings.headphoneAutoSilentHaptic,
@@ -251,7 +243,7 @@ public final class AlarmCoordinator {
             detonationMode: detonationMode,
             activeFocusTitle: store.state.activeFocusSession?.title,
             weeklyAppBreachCount: weeklyCount,
-            ruinedBuildingName: ruinedName
+            ruinedBuildingName: nil
         )
         beginSession(session, settings: settings, interruptOtherAudio: true)
         NotificationService.shared.schedulePassExpiryAlarmActiveNotification(appName: app.name)
@@ -329,6 +321,13 @@ public final class AlarmCoordinator {
         isAudioMutedForTask = true
     }
 
+    /// 立刻安靜，但不直接放行；若又跑回受控 App，捷徑會再觸發一次並升級。
+    public func beginPuttingPhoneDown() {
+        guard activeBreach != nil else { return }
+        silenceAlarmForActiveTask()
+        isPuttingPhoneDown = true
+    }
+
     public func dismissActiveBreach(
         outcome: BreachOutcome = .dismissed,
         unlockMethod: String? = nil,
@@ -338,6 +337,7 @@ public final class AlarmCoordinator {
         stopHardwareOutputsOnly()
         isAudioMutedForTask = false
         activeBreach = nil
+        isPuttingPhoneDown = false
         backgroundedBreachAt = nil
         NotificationService.shared.cancelPassExpiryAlarmActiveNotifications()
 
@@ -378,6 +378,10 @@ public final class AlarmCoordinator {
 
     public func handleSceneDidEnterBackground(now: Date = Date()) {
         PhonebiaStore.shared.relockSettings()
+        if isPuttingPhoneDown {
+            dismissActiveBreach(outcome: .abortedInGraceWindow)
+            return
+        }
         switch Self.evaluateBackgroundAction(session: activeBreach, graceRemainingSeconds: graceRemainingSeconds) {
         case .ignore:
             return
@@ -400,13 +404,20 @@ public final class AlarmCoordinator {
     }
 
     private func beginSession(_ session: ActiveBreachSession, settings: AlarmSettings, interruptOtherAudio: Bool = false) {
+        // 前一個警報還沒解除就被新的取代時，先幫舊紀錄補上結束時間
+        if let replaced = activeBreach?.eventID {
+            PhonebiaStore.shared.finalizeBreach(id: replaced, outcome: .dismissed, dismissedAt: session.startedAt)
+        }
         graceTimer?.invalidate()
         graceTimer = nil
         audioBurstTimer?.invalidate()
         audioBurstTimer = nil
         isAudioMutedForTask = false
+        isPuttingPhoneDown = false
         backgroundedBreachAt = nil
         aftermathSummary = nil
+        AppRouter.shared.purposeGateApp = nil
+        AppRouter.shared.closeSheets()
         activeBreach = session
 
         if settings.hapticsEnabled && session.escalationLevel <= 1 {
@@ -441,6 +452,10 @@ public final class AlarmCoordinator {
 
     private func triggerDetonationOutput(for session: ActiveBreachSession, settings: AlarmSettings, interruptOtherAudio: Bool) {
         guard activeBreach?.id == session.id else { return }
+        // 倒數結束才毀建築：畫面承諾「立刻退回主畫面免罰」，就不能一出現就先踩爛
+        if session.escalationLevel >= 3 && !session.isTestPreview {
+            activeBreach?.ruinedBuildingName = PhonebiaStore.shared.ruinLatestBuildingFromBreach()?.definition.name
+        }
         if session.escalationLevel <= 1 {
             isAlarmSounding = false
             if settings.hapticsEnabled { HapticAlarmEngine.shared.playClapperboardDoubleTap() }

@@ -8,6 +8,18 @@ public struct IsleRarityOdds: Hashable, Sendable {
     public let pityActive: Bool
 }
 
+/// 開箱結果，供揭曉畫面呈現。
+public struct IsleUnboxReveal: Identifiable, Equatable {
+    public let instance: IsleBuildingInstance
+    public let isNewDiscovery: Bool
+    public var id: UUID { instance.id }
+
+    public init(instance: IsleBuildingInstance, isNewDiscovery: Bool) {
+        self.instance = instance
+        self.isNewDiscovery = isNewDiscovery
+    }
+}
+
 public enum IsleDropEngine {
     public static let pityGuaranteeThreshold = 7
 
@@ -49,6 +61,25 @@ public enum IsleDropEngine {
         return .ed1Common
     }
 
+    /// 已經擁有（或已經在未拆禮盒裡）的建築，抽選時視為「已知」，避免一口氣囤好幾箱卻開出同一棟。
+    public static func knownKeys(in world: IsleWorldState) -> Set<String> {
+        world.discoveredKeys.union(world.unopenedGifts.map(\.buildingKey))
+    }
+
+    /// 保底計數只在拆箱時更新；若有未拆的禮盒，先把它們「拆開後」的計數推算出來，
+    /// 否則計數停在 7 時，囤箱不拆會讓後面每一箱都必出 ED.IV。
+    public static func effectivePityCounter(in world: IsleWorldState) -> Int {
+        world.unopenedGifts.reduce(world.pityCounter) { counter, gift in
+            gift.definition.rarity == .ed4Wonder ? 0 : counter + 1
+        }
+    }
+
+    /// 還沒被發現的條件彩蛋不會進入隨機池（要靠達成條件取得），
+    /// 除非它的提示文字寫明可由保底／神物開出。
+    public static func isInRandomPool(_ def: IsleBuildingDefinition, knownKeys: Set<String>) -> Bool {
+        !def.isConditionalEasterEgg || def.canDropRandomly || knownKeys.contains(def.key)
+    }
+
     /// Finds the first unoccupied (x, y) tile in a pleasing center-outward spiral on the 5×5 island.
     public static func nextEmptyTile(in world: IsleWorldState) -> (x: Int, y: Int)? {
         let occupied = Set(world.placedBuildings.map { "\($0.gridX),\($0.gridY)" })
@@ -71,27 +102,37 @@ public enum IsleDropEngine {
         studyRedirectCount: Int,
         totalCompletedSessions: Int,
         todaySessionCount: Int,
+        totalFocusMinutes: Int = 0,
         at date: Date,
         calendar: Calendar = .current,
         randomRoll: Int? = nil
     ) -> IsleBuildingDefinition {
         let hour = calendar.component(.hour, from: date)
+        let known = knownKeys(in: world)
 
         // Check conditional easter eggs first if not yet discovered
         let conditionalCandidates: [(condition: Bool, key: String)] = [
+            (totalCompletedSessions >= 100, "century_clock_tower"),
+            (streakDays >= 14 && !world.hasUnfixedRuins, "moonlit_pagoda"),
+            (world.totalRuinsRepaired >= 10, "phoenix_treehouse"),
+            (focusMinutes >= 90, "night_express_tram"),
             (hour >= 0 && hour < 3, "midnight_ramen_stall"),
+            (hour >= 4 && hour < 6, "first_light_shrine"),
             (hour >= 6 && hour < 9, "morning_onsen_inn"),
             (studyRedirectCount >= 5, "floating_glass_library"),
             (streakDays >= 7 && !world.hasUnfixedRuins, "golden_phone_monument"),
-            (hour >= 21 && todaySessionCount >= 2, "neon_arcade_tower"),
+            (hour >= 21 && todaySessionCount >= 3, "neon_arcade_tower"),
             (focusMinutes >= 45, "emerald_greenhouse"),
+            (calendar.isDateInWeekend(date) && todaySessionCount >= 2, "weekend_rainbow_balloon"),
             (todaySessionCount >= 2, "starlit_onsen"),
             (studyRedirectCount >= 3 || world.totalRuinsRepaired >= 3, "night_bento_cart"),
             (totalCompletedSessions >= 20, "crown_aurora_monument"),
+            (totalFocusMinutes >= 600, "polar_observatory"),
+            (totalFocusMinutes >= 180, "sky_ferris_wheel"),
         ]
 
         for candidate in conditionalCandidates {
-            if candidate.condition && !world.discoveredKeys.contains(candidate.key),
+            if candidate.condition && !known.contains(candidate.key),
                let def = IsleBuildingCatalog.byKey[candidate.key] {
                 return def
             }
@@ -101,12 +142,14 @@ public enum IsleDropEngine {
         let rolledRarity = rollRarity(
             focusMinutes: focusMinutes,
             streakDays: streakDays,
-            pityCounter: world.pityCounter,
+            pityCounter: effectivePityCounter(in: world),
             randomPercent: randomRoll
         )
 
-        let tierPool = IsleBuildingCatalog.allEntries.filter { $0.rarity == rolledRarity }
-        let undiscoveredTier = tierPool.filter { !world.discoveredKeys.contains($0.key) }
+        let tierPool = IsleBuildingCatalog.allEntries.filter {
+            $0.rarity == rolledRarity && isInRandomPool($0, knownKeys: known)
+        }
+        let undiscoveredTier = tierPool.filter { !known.contains($0.key) }
         let pool = undiscoveredTier.isEmpty ? (tierPool.isEmpty ? IsleBuildingCatalog.allEntries : tierPool) : undiscoveredTier
         return pool.randomElement() ?? IsleBuildingCatalog.allEntries[0]
     }
@@ -120,6 +163,7 @@ public enum IsleDropEngine {
         studyRedirectCount: Int,
         totalCompletedSessions: Int,
         todaySessionCount: Int,
+        totalFocusMinutes: Int = 0,
         at date: Date = Date(),
         calendar: Calendar = .current
     ) -> IsleBuildingInstance {
@@ -130,6 +174,7 @@ public enum IsleDropEngine {
             studyRedirectCount: studyRedirectCount,
             totalCompletedSessions: totalCompletedSessions,
             todaySessionCount: todaySessionCount,
+            totalFocusMinutes: totalFocusMinutes,
             at: date,
             calendar: calendar
         )

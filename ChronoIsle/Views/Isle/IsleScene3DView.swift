@@ -61,6 +61,9 @@ public struct IsleScene3DView: UIViewRepresentable {
         sun.light?.castsShadow = true
         sun.light?.shadowMode = .deferred
         sun.light?.shadowSampleCount = 8
+        sun.light?.shadowRadius = 4
+        sun.light?.shadowMapSize = CGSize(width: 2048, height: 2048)
+        sun.light?.shadowColor = UIColor(red: 0.04, green: 0.08, blue: 0.20, alpha: 0.42)
         sun.eulerAngles = SCNVector3(-Float.pi * 0.34, Float.pi * 0.25, 0)
         scene.rootNode.addChildNode(sun)
         context.coordinator.sunNode = sun
@@ -109,7 +112,7 @@ public struct IsleScene3DView: UIViewRepresentable {
         guard let scene = view.scene else { return }
         if context.coordinator.lastTimeOfDay != timeOfDay {
             context.coordinator.applyLighting(timeOfDay: timeOfDay, scene: scene)
-            context.coordinator.updateIslandColors(timeOfDay: timeOfDay)
+            context.coordinator.retimeIsland(timeOfDay: timeOfDay)
         }
         context.coordinator.syncBuildings(
             buildings: buildings,
@@ -134,8 +137,9 @@ public struct IsleScene3DView: UIViewRepresentable {
         var distance: Float = IsleCameraMath.defaultDistance
 
         var lastTimeOfDay: ResolvedTimeOfDay?
-        private var lastBuildingsSignature: String = ""
         private var tileNodes: [String: SCNNode] = [:]
+        private var sceneryRoot = SCNNode()
+        private var placedNodes: [UUID: (look: String, x: Int, y: Int, node: SCNNode)] = [:]
 
         init(parent: IsleScene3DView) {
             self.parent = parent
@@ -157,59 +161,14 @@ public struct IsleScene3DView: UIViewRepresentable {
 
         func applyLighting(timeOfDay: ResolvedTimeOfDay, scene: SCNScene) {
             lastTimeOfDay = timeOfDay
-            switch timeOfDay {
-            case .dawn:
-                scene.background.contents = makeSkyImage(
-                    top: UIColor(red: 0.18, green: 0.16, blue: 0.37, alpha: 1.0),
-                    mid: UIColor(red: 0.75, green: 0.42, blue: 0.52, alpha: 1.0),
-                    bot: UIColor(red: 0.97, green: 0.69, blue: 0.58, alpha: 1.0)
-                )
-                sunNode?.light?.color = UIColor(red: 1.0, green: 0.86, blue: 0.72, alpha: 1.0)
-                sunNode?.light?.intensity = 950
-                ambientNode?.light?.color = UIColor(red: 0.68, green: 0.58, blue: 0.74, alpha: 1.0)
-                ambientNode?.light?.intensity = 460
-            case .day:
-                scene.background.contents = makeSkyImage(
-                    top: UIColor(red: 0.14, green: 0.39, blue: 0.92, alpha: 1.0),
-                    mid: UIColor(red: 0.38, green: 0.65, blue: 0.98, alpha: 1.0),
-                    bot: UIColor(red: 0.73, green: 0.90, blue: 0.99, alpha: 1.0)
-                )
-                sunNode?.light?.color = UIColor(red: 1.0, green: 0.97, blue: 0.88, alpha: 1.0)
-                sunNode?.light?.intensity = 1250
-                ambientNode?.light?.color = UIColor(red: 0.80, green: 0.90, blue: 1.0, alpha: 1.0)
-                ambientNode?.light?.intensity = 520
-            case .dusk:
-                scene.background.contents = makeSkyImage(
-                    top: UIColor(red: 0.12, green: 0.11, blue: 0.29, alpha: 1.0),
-                    mid: UIColor(red: 0.62, green: 0.09, blue: 0.30, alpha: 1.0),
-                    bot: UIColor(red: 0.96, green: 0.62, blue: 0.04, alpha: 1.0)
-                )
-                sunNode?.light?.color = UIColor(red: 1.0, green: 0.76, blue: 0.48, alpha: 1.0)
-                sunNode?.light?.intensity = 980
-                ambientNode?.light?.color = UIColor(red: 0.46, green: 0.36, blue: 0.60, alpha: 1.0)
-                ambientNode?.light?.intensity = 400
-            case .night:
-                scene.background.contents = makeSkyImage(
-                    top: UIColor(red: 0.02, green: 0.04, blue: 0.09, alpha: 1.0),
-                    mid: UIColor(red: 0.06, green: 0.11, blue: 0.21, alpha: 1.0),
-                    bot: UIColor(red: 0.12, green: 0.16, blue: 0.30, alpha: 1.0)
-                )
-                sunNode?.light?.color = UIColor(red: 0.65, green: 0.80, blue: 1.0, alpha: 1.0)
-                sunNode?.light?.intensity = 560
-                ambientNode?.light?.color = UIColor(red: 0.24, green: 0.34, blue: 0.56, alpha: 1.0)
-                ambientNode?.light?.intensity = 340
-            }
-        }
-
-        private func makeSkyImage(top: UIColor, mid: UIColor, bot: UIColor) -> UIImage {
-            let size = CGSize(width: 64, height: 256)
-            return UIGraphicsImageRenderer(size: size).image { ctx in
-                let colors = [top.cgColor, mid.cgColor, bot.cgColor] as CFArray
-                let locs: [CGFloat] = [0.0, 0.55, 1.0]
-                if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locs) {
-                    ctx.cgContext.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
-                }
-            }
+            let sky = IsleSkyPainter.palette(for: timeOfDay)
+            scene.background.contents = IsleSkyPainter.backdrop(for: timeOfDay)
+            scene.lightingEnvironment.contents = IsleSkyPainter.environment(for: timeOfDay)
+            scene.lightingEnvironment.intensity = sky.environmentIntensity
+            sunNode?.light?.color = sky.sun
+            sunNode?.light?.intensity = sky.sunIntensity
+            ambientNode?.light?.color = sky.ambient
+            ambientNode?.light?.intensity = sky.ambientIntensity
         }
 
         func buildIslandGeometry(timeOfDay: ResolvedTimeOfDay) {
@@ -235,112 +194,123 @@ public struct IsleScene3DView: UIViewRepresentable {
                 }
             }
 
-            // Soil strata rim
-            let soil = SCNBox(width: 5.04, height: 0.30, length: 5.04, chamferRadius: 0.06)
-            let soilMat = SCNMaterial()
-            soilMat.diffuse.contents = UIColor(red: 0.54, green: 0.36, blue: 0.25, alpha: 1.0)
-            soilMat.roughness.contents = 0.95
-            soil.materials = [soilMat]
-            let soilNode = SCNNode(geometry: soil)
-            soilNode.position = SCNVector3(0, -0.32, 0)
-            islandRoot.addChildNode(soilNode)
-
-            // Tapered floating rocky underside
-            let keel = SCNCone(topRadius: 3.15, bottomRadius: 0.45, height: 2.05)
-            keel.radialSegmentCount = 8
-            let keelMat = SCNMaterial()
-            keelMat.diffuse.contents = UIColor(red: 0.28, green: 0.35, blue: 0.45, alpha: 1.0)
-            keelMat.roughness.contents = 0.92
-            keel.materials = [keelMat]
-            let keelNode = SCNNode(geometry: keel)
-            keelNode.eulerAngles = SCNVector3(0, Float.pi / 8, 0)
-            keelNode.position = SCNVector3(0, -1.48, 0)
-            islandRoot.addChildNode(keelNode)
-
-            // Glowing underside sky crystal
-            let crystal = SCNCone(topRadius: 0.28, bottomRadius: 0.02, height: 0.62)
-            crystal.radialSegmentCount = 6
-            let cMat = SCNMaterial()
-            cMat.diffuse.contents = UIColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 1.0)
-            cMat.emission.contents = UIColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.85)
-            crystal.materials = [cMat]
-            let cNode = SCNNode(geometry: crystal)
-            cNode.position = SCNVector3(0, -2.58, 0)
-            islandRoot.addChildNode(cNode)
-
-            // Cascading waterfall off right edge (x = 2.53, z = 0)
-            let wf = SCNBox(width: 0.06, height: 2.55, length: 0.72, chamferRadius: 0.02)
-            let wfMat = SCNMaterial()
-            wfMat.diffuse.contents = UIColor(red: 0.49, green: 0.83, blue: 0.99, alpha: 0.82)
-            wfMat.emission.contents = UIColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.35)
-            wfMat.transparency = 0.78
-            wf.materials = [wfMat]
-            let wfNode = SCNNode(geometry: wf)
-            wfNode.position = SCNVector3(2.54, -1.25, 0)
-            islandRoot.addChildNode(wfNode)
-
-            // Floating mist particles at waterfall base
-            let mist = SCNParticleSystem()
-            mist.birthRate = 9
-            mist.particleLifeSpan = 1.6
-            mist.particleSize = 0.26
-            mist.particleVelocity = 0.35
-            mist.spreadingAngle = 35
-            mist.particleColor = UIColor(red: 0.88, green: 0.95, blue: 1.0, alpha: 0.42)
-            mist.blendMode = .alpha
-            let mistNode = SCNNode()
-            mistNode.position = SCNVector3(2.58, -2.42, 0)
-            mistNode.addParticleSystem(mist)
-            islandRoot.addChildNode(mistNode)
-
-            // 3 gently bobbing satellite mini-islands
-            let sats: [(Float, Float, Float, CGFloat)] = [
-                (-3.55, -0.45, 0.8, 0.56),
-                (3.60, -0.75, -0.9, 0.62),
-                (-1.25, -2.15, 2.3, 0.44),
-            ]
-            for (idx, sat) in sats.enumerated() {
-                let sRoot = SCNNode()
-                sRoot.position = SCNVector3(sat.0, sat.1, sat.2)
-                let top = SCNBox(width: sat.3, height: sat.3 * 0.32, length: sat.3, chamferRadius: 0.04)
-                let tMat = SCNMaterial()
-                tMat.diffuse.contents = UIColor(red: 0.45, green: 0.78, blue: 0.62, alpha: 1.0)
-                top.materials = [tMat]
-                sRoot.addChildNode(SCNNode(geometry: top))
-
-                let bot = SCNCone(topRadius: sat.3 * 0.48, bottomRadius: 0.06, height: sat.3 * 0.85)
-                bot.radialSegmentCount = 6
-                bot.materials = [keelMat]
-                let bNode = SCNNode(geometry: bot)
-                bNode.position = SCNVector3(0, -Float(sat.3) * 0.52, 0)
-                sRoot.addChildNode(bNode)
-
-                let up = SCNAction.moveBy(x: 0, y: 0.22, z: 0, duration: 1.8 + Double(idx) * 0.35)
-                up.timingMode = .easeInEaseOut
-                sRoot.runAction(.repeatForever(.sequence([up, up.reversed()])))
-                islandRoot.addChildNode(sRoot)
-            }
-
+            rebuildScenery(timeOfDay: timeOfDay)
             updateIslandColors(timeOfDay: timeOfDay)
         }
 
-        func updateIslandColors(timeOfDay: ResolvedTimeOfDay) {
-            let grassA: UIColor
-            let grassB: UIColor
-            switch timeOfDay {
-            case .dawn:
-                grassA = UIColor(red: 0.47, green: 0.80, blue: 0.62, alpha: 1.0)
-                grassB = UIColor(red: 0.41, green: 0.74, blue: 0.57, alpha: 1.0)
-            case .day:
-                grassA = UIColor(red: 0.45, green: 0.78, blue: 0.62, alpha: 1.0)
-                grassB = UIColor(red: 0.38, green: 0.72, blue: 0.56, alpha: 1.0)
-            case .dusk:
-                grassA = UIColor(red: 0.38, green: 0.66, blue: 0.50, alpha: 1.0)
-                grassB = UIColor(red: 0.33, green: 0.60, blue: 0.45, alpha: 1.0)
-            case .night:
-                grassA = UIColor(red: 0.19, green: 0.43, blue: 0.41, alpha: 1.0)
-                grassB = UIColor(red: 0.16, green: 0.38, blue: 0.36, alpha: 1.0)
+        /// 島體、瀑布、衛星小島與雲；燈光會隨時段亮起，所以換時段時重建。
+        private func rebuildScenery(timeOfDay: ResolvedTimeOfDay) {
+            sceneryRoot.removeFromParentNode()
+            sceneryRoot = SCNNode()
+            sceneryRoot.name = "scenery"
+            islandRoot?.addChildNode(sceneryRoot)
+            let key = "scenery|\(timeOfDay.rawValue)"
+
+            sceneryRoot.addChildNode(Isle3DBuildingFactory.meshNode(
+                IsleScenery.skyIsland(time: timeOfDay).fixed, cacheKey: key + "|island"
+            ))
+            let falls = Isle3DBuildingFactory.meshNode(IsleScenery.waterfall().fixed, cacheKey: "scenery|falls")
+            falls.name = Isle3DBuildingFactory.decorationName
+            sceneryRoot.addChildNode(falls)
+
+            // 順著水幕落下的水花，讓瀑布真的在流動
+            let drops = SCNParticleSystem()
+            drops.particleImage = Isle3DBuildingFactory.softDotImage
+            drops.birthRate = 34
+            drops.particleLifeSpan = 1.15
+            drops.particleSize = 0.045
+            drops.particleSizeVariation = 0.03
+            drops.particleVelocity = 0.7
+            drops.particleVelocityVariation = 0.25
+            drops.emittingDirection = SCNVector3(0.05, -1, 0)
+            drops.acceleration = SCNVector3(0, -2.6, 0)
+            drops.spreadingAngle = 3
+            drops.emitterShape = SCNBox(width: 0.04, height: 0.02, length: 0.30, chamferRadius: 0)
+            drops.particleColor = UIColor(white: 1, alpha: 0.75)
+            drops.blendMode = .alpha
+            let dropNode = SCNNode()
+            dropNode.position = SCNVector3(3.15, -0.12, 0.15)
+            dropNode.addParticleSystem(drops)
+            sceneryRoot.addChildNode(dropNode)
+
+            let mist = SCNParticleSystem()
+            mist.particleImage = Isle3DBuildingFactory.softDotImage
+            mist.birthRate = 8
+            mist.particleLifeSpan = 1.8
+            mist.particleSize = 0.24
+            mist.particleSizeVariation = 0.1
+            mist.particleVelocity = 0.3
+            mist.spreadingAngle = 60
+            mist.particleColor = UIColor(red: 0.90, green: 0.96, blue: 1.0, alpha: 0.30)
+            mist.blendMode = .alpha
+            let mistNode = SCNNode()
+            mistNode.position = SCNVector3(3.20, -2.50, 0.15)
+            mistNode.addParticleSystem(mist)
+            sceneryRoot.addChildNode(mistNode)
+
+            // 三座緩緩浮沉的衛星小島
+            let islets: [(Float, Float, Float, Float)] = [(-3.95, -0.35, 1.0, 1.15), (3.35, -0.75, -2.6, 1.15), (-1.6, -1.95, 3.0, 0.95)]
+            for (kind, spec) in islets.enumerated() {
+                let node = Isle3DBuildingFactory.meshNode(
+                    IsleScenery.islet(kind, time: timeOfDay).fixed, cacheKey: key + "|islet\(kind)"
+                )
+                node.position = SCNVector3(spec.0, spec.1, spec.2)
+                node.scale = SCNVector3(spec.3, spec.3, spec.3)
+                float(node, height: 0.18, seconds: 1.9 + Double(kind) * 0.4)
+                sceneryRoot.addChildNode(node)
             }
+
+            let clouds: [(Float, Float, Float, Float)] = [(-3.3, -1.7, -3.2, 1.5), (3.9, -1.9, 1.7, 1.2), (0.6, -2.6, 3.7, 1.35), (-4.6, 0.6, -2.4, 0.9)]
+            for (index, spec) in clouds.enumerated() {
+                let node = Isle3DBuildingFactory.meshNode(IsleScenery.cloud(seed: index).fixed, cacheKey: "scenery|cloud\(index)")
+                node.name = Isle3DBuildingFactory.decorationName
+                node.position = SCNVector3(spec.0, spec.1, spec.2)
+                node.scale = SCNVector3(spec.3, spec.3, spec.3)
+                node.castsShadow = false
+                let drift = SCNAction.moveBy(x: 0.7, y: 0.05, z: -0.35, duration: 11 + Double(index) * 2.5)
+                drift.timingMode = .easeInEaseOut
+                node.runAction(.repeatForever(.sequence([drift, drift.reversed()])))
+                sceneryRoot.addChildNode(node)
+            }
+
+            if timeOfDay == .night { sceneryRoot.addChildNode(fireflies()) }
+        }
+
+        private func float(_ node: SCNNode, height: CGFloat, seconds: Double) {
+            let up = SCNAction.moveBy(x: 0, y: height, z: 0, duration: seconds)
+            up.timingMode = .easeInEaseOut
+            node.runAction(.repeatForever(.sequence([up, up.reversed()])))
+        }
+
+        private func fireflies() -> SCNNode {
+            let glow = SCNParticleSystem()
+            glow.particleImage = Isle3DBuildingFactory.softDotImage
+            glow.birthRate = 5
+            glow.particleLifeSpan = 4.5
+            glow.particleSize = 0.04
+            glow.particleSizeVariation = 0.02
+            glow.particleVelocity = 0.12
+            glow.particleVelocityVariation = 0.1
+            glow.spreadingAngle = 180
+            glow.emitterShape = SCNBox(width: 5.2, height: 0.5, length: 5.2, chamferRadius: 0)
+            glow.particleColor = UIColor(red: 1.0, green: 0.92, blue: 0.55, alpha: 0.9)
+            glow.blendMode = .additive
+            let node = SCNNode()
+            node.position = SCNVector3(0, 0.55, 0)
+            node.addParticleSystem(glow)
+            return node
+        }
+
+        func retimeIsland(timeOfDay: ResolvedTimeOfDay) {
+            rebuildScenery(timeOfDay: timeOfDay)
+            updateIslandColors(timeOfDay: timeOfDay)
+        }
+
+        private func updateIslandColors(timeOfDay: ResolvedTimeOfDay) {
+            // 底色固定，明暗交給燈光；夜裡稍微提藍，棋盤才不會糊成一片
+            let night = timeOfDay == .night
+            let grassA = night ? UIColor(red: 0.50, green: 0.80, blue: 0.62, alpha: 1) : UIColor(red: 0.50, green: 0.79, blue: 0.50, alpha: 1)
+            let grassB = night ? UIColor(red: 0.42, green: 0.71, blue: 0.56, alpha: 1) : UIColor(red: 0.42, green: 0.72, blue: 0.45, alpha: 1)
 
             for gx in 0..<IsleBuildingCatalog.gridSize {
                 for gy in 0..<IsleBuildingCatalog.gridSize {
@@ -378,20 +348,55 @@ public struct IsleScene3DView: UIViewRepresentable {
                 }
             }
 
-            let signature = "\(timeOfDay.rawValue)|" + buildings.map {
-                "\($0.id.uuidString):\($0.buildingKey):\($0.gridX),\($0.gridY):\($0.isGiftBox):\($0.isRuined)"
-            }.joined(separator: ";")
-            guard signature != lastBuildingsSignature else { return }
-            lastBuildingsSignature = signature
-
             guard let buildingsRoot else { return }
-            buildingsRoot.childNodes.forEach { $0.removeFromParentNode() }
-
-            for item in buildings {
-                let node = Isle3DBuildingFactory.makeNode(for: item, timeOfDay: timeOfDay)
-                node.position = SCNVector3(Float(item.gridX) - 2.0, 0.005, Float(item.gridY) - 2.0)
-                buildingsRoot.addChildNode(node)
+            // 只更新有變動的建築：其他建築的動畫不會因為蓋了一棟新的就全部重來
+            let firstLoad = placedNodes.isEmpty
+            let alive = Set(buildings.map(\.id))
+            for (id, entry) in placedNodes where !alive.contains(id) {
+                entry.node.removeFromParentNode()
+                placedNodes[id] = nil
             }
+            for item in buildings {
+                let look = IsleMiniatureCache.artKey(for: item, time: timeOfDay)
+                let spot = SCNVector3(Float(item.gridX) - 2.0, 0.005, Float(item.gridY) - 2.0)
+                if let old = placedNodes[item.id], old.look == look {
+                    if old.x != item.gridX || old.y != item.gridY {
+                        old.node.runAction(hop(to: spot))
+                        placedNodes[item.id] = (look, item.gridX, item.gridY, old.node)
+                    }
+                    continue
+                }
+                let previous = placedNodes[item.id]
+                previous?.node.removeFromParentNode()
+                let node = Isle3DBuildingFactory.makeNode(for: item, timeOfDay: timeOfDay)
+                node.position = spot
+                buildingsRoot.addChildNode(node)
+                placedNodes[item.id] = (look, item.gridX, item.gridY, node)
+                // 新落成、開箱或修復時彈一下；單純換時段不彈
+                let onlyTimeChanged = previous.map { Self.lookWithoutTime($0.look) == Self.lookWithoutTime(look) } ?? false
+                if !firstLoad, !onlyTimeChanged { node.runAction(popIn(node)) }
+            }
+        }
+
+        static func lookWithoutTime(_ look: String) -> Substring {
+            look.lastIndex(of: "|").map { look[..<$0] } ?? look[...]
+        }
+
+        private func popIn(_ node: SCNNode) -> SCNAction {
+            node.scale = SCNVector3(0.2, 0.2, 0.2)
+            let grow = SCNAction.scale(to: 1.14, duration: 0.22)
+            grow.timingMode = .easeOut
+            let settle = SCNAction.scale(to: 1.0, duration: 0.16)
+            settle.timingMode = .easeInEaseOut
+            return .sequence([grow, settle])
+        }
+
+        private func hop(to spot: SCNVector3) -> SCNAction {
+            let up = SCNAction.move(to: SCNVector3(spot.x, 0.9, spot.z), duration: 0.32)
+            up.timingMode = .easeInEaseOut
+            let down = SCNAction.move(to: spot, duration: 0.18)
+            down.timingMode = .easeIn
+            return .sequence([up, down])
         }
 
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
@@ -399,7 +404,8 @@ public struct IsleScene3DView: UIViewRepresentable {
             let loc = gesture.location(in: view)
             let hits = view.hitTest(loc, options: [.searchMode: SCNHitTestSearchMode.all.rawValue])
 
-            for hit in hits {
+            // 光束、瀑布、雲只是裝飾，不能攔走後面建築的點擊
+            for hit in hits where !Self.isDecoration(hit.node) {
                 var current: SCNNode? = hit.node
                 while let n = current {
                     if let name = n.name {
@@ -419,6 +425,15 @@ public struct IsleScene3DView: UIViewRepresentable {
                     current = n.parent
                 }
             }
+        }
+
+        static func isDecoration(_ node: SCNNode) -> Bool {
+            var current: SCNNode? = node
+            while let n = current {
+                if n.name == Isle3DBuildingFactory.decorationName { return true }
+                current = n.parent
+            }
+            return false
         }
 
         @objc func handlePan(_ gesture: UIPanGestureRecognizer) {

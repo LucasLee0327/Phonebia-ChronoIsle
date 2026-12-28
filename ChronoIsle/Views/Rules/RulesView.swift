@@ -42,10 +42,10 @@ public struct RulesView: View {
                 .sheet(isPresented: $showPasscodeSetup) {
                     PasscodeSetupSheet()
                 }
-                .alert("規則已進入反作弊鎖定", isPresented: $lockErrorAlert) {
+                .alert("這條排程現在不能改鬆", isPresented: $lockErrorAlert) {
                     Button("明白", role: .cancel) {}
                 } message: {
-                    Text("此排程目前處於 Lock-in 鎖定保護期間，結束前無法停用或刪除。")
+                    Text("它正在執行，或還在你設定的防偷改期間。等它結束後再調整；真的急需用 App，請走緊急通行。")
                 }
         } else {
             NavigationStack {
@@ -116,10 +116,10 @@ public struct RulesView: View {
                 .sheet(isPresented: $showPasscodeSetup) {
                     PasscodeSetupSheet()
                 }
-                .alert("規則已進入反作弊鎖定", isPresented: $lockErrorAlert) {
+                .alert("這條排程現在不能改鬆", isPresented: $lockErrorAlert) {
                     Button("明白", role: .cancel) {}
                 } message: {
-                    Text("此排程目前處於 Lock-in 鎖定保護期間，結束前無法停用或刪除。")
+                    Text("它正在執行，或還在你設定的防偷改期間。等它結束後再調整；真的急需用 App，請走緊急通行。")
                 }
             }
         }
@@ -128,6 +128,10 @@ public struct RulesView: View {
     @ViewBuilder
     private func embeddedContent(mode: RulesEmbeddedMode) -> some View {
         VStack(alignment: .leading, spacing: 24) {
+            if mode == .schedules {
+                DefenseStrengthCard()
+                EditorialRule()
+            }
             if mode == .all || mode == .appsAndWebsites {
                 if let banner = store.statusBannerMessage {
                     syncToastBanner(banner)
@@ -137,6 +141,7 @@ public struct RulesView: View {
                 callBypassSection
                 EditorialRule()
                 monitoredAppsSection
+                    .ruleGuardAlert(enabled: !showAddApp)
                 EditorialRule()
                 blockedWebsitesSection
             }
@@ -152,9 +157,10 @@ public struct RulesView: View {
 
     private var quickLockControlSection: some View {
         let activeQL = store.state.quickLock?.endsAt ?? .distantPast > Date()
+        let canClear = store.canClearQuickLock()
         return VStack(alignment: .leading, spacing: 10) {
             EditorialSectionHeader("QUICK LOCK", title: "即時專注鎖定")
-            Text(activeQL ? "目前正處於即時專注鎖定中，所有受控 App 均已強制警戒。" : "需要立即封鎖所有受控 App 一段時間？可直接啟動即時鎖定。")
+            Text(activeQL ? "所有受控 App 都鎖著。" : "馬上把所有受控 App 鎖一段時間。鎖下去 60 秒內可以反悔，之後要等時間到。")
                 .font(IsleTheme.body(13, weight: .regular))
                 .foregroundStyle(IsleTheme.silverHalideSecondary)
             Button {
@@ -167,7 +173,7 @@ public struct RulesView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: activeQL ? "lock.open" : "lock")
-                    Text(activeQL ? "解除目前即時鎖定" : "設定即時專注鎖定")
+                    Text(!activeQL ? "現在就鎖" : (canClear ? "按錯了，取消鎖定" : "鎖定中，時間到會自動解除"))
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -175,6 +181,7 @@ public struct RulesView: View {
                 fill: activeQL ? IsleTheme.elevatedReel : IsleTheme.kodakGold,
                 foreground: activeQL ? IsleTheme.ivoryInk : IsleTheme.cinemaObsidian
             ))
+            .disabled(activeQL && !canClear)
         }
     }
 
@@ -216,10 +223,10 @@ public struct RulesView: View {
                 )
                 Text(
                     !isReady
-                    ? "ACTION REQUIRED · 尚未連動 iOS 捷徑"
+                    ? "還沒設定自動攔截"
                     : (staleDays != nil
-                       ? "CHECKUP · 已 \(staleDays!) 天未收到捷徑心跳"
-                       : "SHORTCUT ARMED · 通用自動攔截已連動")
+                       ? "已經 \(staleDays!) 天沒有攔截紀錄"
+                       : "自動攔截運作中")
                 )
                 .font(IsleTheme.eyebrow(10, weight: .bold))
                 .foregroundStyle((isReady && staleDays == nil) ? IsleTheme.patinaGreen : IsleTheme.kodakGold)
@@ -227,12 +234,12 @@ public struct RulesView: View {
             }
 
             if !isReady {
-                Text("側載版本需透過全機唯一 1 條 iOS「捷徑自動化」監聽開啟 App，完成後下方開關即即時生效。")
+                Text("要先在 iPhone 的「捷徑」加一條自動化，下面的開關才會有作用。只要設定一次。")
                     .font(IsleTheme.body(13, weight: .regular))
                     .foregroundStyle(IsleTheme.silverHalideSecondary)
                     .lineSpacing(3)
             } else if let staleDays {
-                Text("距離上次收到捷徑觸發心跳已超過 \(staleDays) 天；若系統更新或關閉了自動化，建議進行實機心跳驗證。")
+                Text("如果你這幾天有打開受控 App，代表自動化可能被關掉了，花 10 秒測一下。")
                     .font(IsleTheme.body(13, weight: .regular))
                     .foregroundStyle(IsleTheme.silverHalideSecondary)
                     .lineSpacing(3)
@@ -245,8 +252,8 @@ public struct RulesView: View {
                 HStack {
                     Text(
                         !isReady
-                        ? "60 秒完成唯一 1 條通用捷徑設定"
-                        : (staleDays != nil ? "開啟捷徑精靈驗證實機心跳" : "檢查通用捷徑與最近觸發狀態")
+                        ? "開始設定（約 3 分鐘）"
+                        : (staleDays != nil ? "測試有沒有正常運作" : "查看設定與最近一次攔截")
                     )
                     .font(IsleTheme.body(14, weight: .semibold))
                     Spacer()
@@ -272,7 +279,7 @@ public struct RulesView: View {
             EditorialSectionHeader(
                 "CALLKIT BYPASS",
                 title: "通話中自動放行",
-                trailing: store.state.allowAccessDuringCalls ? "ENABLED" : "OFF"
+                trailing: store.state.allowAccessDuringCalls ? "開" : "關"
             )
 
             Toggle("來電／通話時不攔截任何 App", isOn: Binding(
@@ -302,7 +309,7 @@ public struct RulesView: View {
     private var monitoredAppsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .bottom) {
-                EditorialSectionHeader("MONITORED APPS", title: "受控 App 清單")
+                EditorialSectionHeader("APPS", title: "受控 App")
                 Button {
                     showAddApp = true
                 } label: {
@@ -318,6 +325,10 @@ public struct RulesView: View {
                     .font(IsleTheme.body(13))
                     .foregroundStyle(IsleTheme.silverHalideSecondary)
             } else {
+                Text("「容易滑到停不下來」的 App，平常打開會先問你要做什麼；「必要工具」平常直接開，封鎖時段可以短暫只回訊息。")
+                    .font(IsleTheme.body(12))
+                    .foregroundStyle(IsleTheme.silverHalideSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 VStack(spacing: 0) {
                     ForEach(store.state.monitoredApps) { app in
                         let status = appEnforcementStatus(for: app)
@@ -342,7 +353,7 @@ public struct RulesView: View {
                                     get: { app.isEnabled },
                                     set: { _ in
                                         HapticAlarmEngine.shared.playHardwareClick()
-                                        store.toggleAppEnabled(id: app.id)
+                                        _ = store.toggleAppEnabled(id: app.id)
                                     }
                                 ))
                                 .labelsHidden()
@@ -365,7 +376,32 @@ public struct RulesView: View {
                                     }
                                 } label: {
                                     HStack(spacing: 4) {
-                                        Text(app.strictness == .strict ? "嚴格度：極嚴格" : "嚴格度：標準")
+                                        Text(app.strictness == .strict ? "極嚴格" : "標準")
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.caption2)
+                                    }
+                                    .font(IsleTheme.body(11, weight: .medium))
+                                    .foregroundStyle(IsleTheme.silverHalideSecondary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(IsleTheme.celluloidSurface)
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().strokeBorder(IsleTheme.hairline, lineWidth: 0.5))
+                                }
+                                .fixedSize()
+
+                                Menu {
+                                    ForEach(AppRole.allCases) { role in
+                                        Button(role.displayName) {
+                                            var copy = app
+                                            copy.role = role
+                                            store.updateMonitoredApp(copy)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(app.role.displayName)
+                                            .lineLimit(1)
                                         Image(systemName: "chevron.up.chevron.down")
                                             .font(.caption2)
                                     }
@@ -630,7 +666,7 @@ public struct RulesView: View {
             case .emergencyPass:
                 return ("緊急通行證放行中", IsleTheme.patinaGreen)
             case .outsideRestrictedHours:
-                return ("已連動就緒 · 目前為開放時段", IsleTheme.patinaGreen)
+                return (PurposeGate.needsPurpose(app: app, decision: decision, in: store.state) ? "開放時段 · 打開前會先問你" : "開放時段 · 直接開", IsleTheme.patinaGreen)
             case .notMonitored:
                 return ("已暫停監控", IsleTheme.silverHalideSecondary)
             }

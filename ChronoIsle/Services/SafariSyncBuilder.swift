@@ -29,13 +29,19 @@ public struct SafariSyncPayload: Codable, Equatable, Sendable {
     public let quickLockEndsAt: Double?
     public let passes: [PassEntry]
     public let quotes: [String]
+    /// 同步完成後可直接前往的網域（剛核發網站通行證時使用）。
+    public var returnTo: String?
 }
 
 public enum SafariSyncBuilder {
-    public static let syncBaseURL = "https://github.com/LucasLee0327/Chrono Isle"
+    public static let syncBaseURL = "https://github.com/LucasLee0327/Phonebia-ChronoIsle"
     public static let hashPrefix = "phonebia_sync="
 
-    public static func buildPayload(from state: PhonebiaState, now: Date = Date()) -> SafariSyncPayload {
+    public static func buildPayload(
+        from state: PhonebiaState,
+        returnToDomain: String? = nil,
+        now: Date = Date()
+    ) -> SafariSyncPayload {
         let websites = state.blockedWebsites.map {
             SafariSyncPayload.WebsiteEntry(
                 domain: BlockedWebsite.normalizeDomain($0.domain),
@@ -95,12 +101,17 @@ public enum SafariSyncBuilder {
             schedules: schedules,
             quickLockEndsAt: quickLockEndsAt,
             passes: passes,
-            quotes: Array(quotes.prefix(20))
+            quotes: Array(quotes.prefix(20)),
+            returnTo: returnToDomain
         )
     }
 
-    public static func makeSyncURL(from state: PhonebiaState, now: Date = Date()) -> URL? {
-        let payload = buildPayload(from: state, now: now)
+    public static func makeSyncURL(
+        from state: PhonebiaState,
+        returnToDomain: String? = nil,
+        now: Date = Date()
+    ) -> URL? {
+        let payload = buildPayload(from: state, returnToDomain: returnToDomain, now: now)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(payload) else { return nil }

@@ -15,6 +15,8 @@ public struct ChronoIsleHomeView: View {
     @State private var selectedTile: (x: Int, y: Int)?
     @State private var moveSourceID: UUID?
     @State private var toastMessage: String?
+    @State private var pendingUnboxID: UUID?
+    @State private var reveal: IsleUnboxReveal?
 
     private let quickPresets = [15, 25, 45, 60]
     private let ticker = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
@@ -38,8 +40,17 @@ public struct ChronoIsleHomeView: View {
                     islandHeroStage
                     if let toast = toastMessage ?? store.statusBannerMessage {
                         toastStrip(toast)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .task(id: toast) {
+                                // 訊息自動淡出；計時中途換了新訊息，這個 task 會被取消重算
+                                try? await Task.sleep(for: .seconds(6))
+                                guard !Task.isCancelled else { return }
+                                withAnimation { dismissToast(toast) }
+                            }
                     }
+                    StarterStepsCard()
                     buildTimerCard
+                    SocialAccessCard(now: now)
                     todayMetricsStrip
                 }
                 .padding(.horizontal, 16)
@@ -53,21 +64,21 @@ public struct ChronoIsleHomeView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Menu {
-                        Button("開啟會議靜音 · 1 小時") {
+                        Button("上課／開會不出聲 · 1 小時") {
                             HapticAlarmEngine.shared.playHardwareClick()
                             store.setMeetingSilentMode(minutes: 60, now: now)
                         }
-                        Button("開啟會議靜音 · 2 小時") {
+                        Button("上課／開會不出聲 · 2 小時") {
                             HapticAlarmEngine.shared.playHardwareClick()
                             store.setMeetingSilentMode(minutes: 120, now: now)
                         }
-                        Button("開啟會議靜音 · 4 小時") {
+                        Button("上課／開會不出聲 · 4 小時") {
                             HapticAlarmEngine.shared.playHardwareClick()
                             store.setMeetingSilentMode(minutes: 240, now: now)
                         }
                         if store.isMeetingSilentActive(at: now) {
                             Divider()
-                            Button("結束會議靜音", role: .destructive) {
+                            Button("恢復可以出聲", role: .destructive) {
                                 store.setMeetingSilentMode(minutes: nil, now: now)
                             }
                         }
@@ -75,6 +86,7 @@ public struct ChronoIsleHomeView: View {
                         Image(systemName: store.isMeetingSilentActive(at: now) ? "speaker.slash.fill" : "speaker.slash")
                             .foregroundStyle(store.isMeetingSilentActive(at: now) ? IsleTheme.islandMint : IsleTheme.foamIvory)
                     }
+                    .accessibilityLabel("上課或開會時不出聲")
 
                     Button {
                         HapticAlarmEngine.shared.playHardwareClick()
@@ -83,6 +95,7 @@ public struct ChronoIsleHomeView: View {
                         Image(systemName: "key")
                             .foregroundStyle(IsleTheme.foamIvory)
                     }
+                    .accessibilityLabel("緊急通行")
 
                     Button {
                         HapticAlarmEngine.shared.playHardwareClick()
@@ -91,6 +104,7 @@ public struct ChronoIsleHomeView: View {
                         Image(systemName: store.hasAnyShortcutSetup ? "bolt.shield" : "bolt.slash")
                             .foregroundStyle(store.hasAnyShortcutSetup ? IsleTheme.foamIvory : IsleTheme.dawnAmber)
                     }
+                    .accessibilityLabel("自動攔截設定")
                 }
             }
             .onAppear {
@@ -99,19 +113,17 @@ public struct ChronoIsleHomeView: View {
             .onReceive(ticker) { tick in
                 now = tick
             }
-            .sheet(item: $inspectorTarget) { target in
+            .sheet(item: $inspectorTarget, onDismiss: finishInspecting) { target in
                 IsleTileInspectorSheet(
                     target: target,
                     onStartMove: { id in
                         moveSourceID = id
                         showToast("請點擊島上任意空地以搬遷建築")
                     },
-                    onUnboxedFeedback: { unboxed in
-                        let def = unboxed.definition
-                        showToast("🎉 開箱獲得【\(def.rarity.code)】\(def.name)！")
-                    }
+                    onUnbox: { id in pendingUnboxID = id }
                 )
             }
+            .sheet(item: $reveal) { IsleUnboxRevealView(instance: $0.instance, isNewDiscovery: $0.isNewDiscovery) }
             .alert("確定提前停工？", isPresented: $showStopEarlyAlert) {
                 Button("繼續施工", role: .cancel) {}
                 Button("提前停工並解鎖", role: .destructive) {
@@ -272,13 +284,15 @@ public struct ChronoIsleHomeView: View {
                 .lineLimit(2)
             Spacer()
             Button {
-                toastMessage = nil
-                store.statusBannerMessage = nil
+                withAnimation { dismissToast(text) }
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption2)
                     .foregroundStyle(IsleTheme.mistSecondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("關閉訊息")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -343,6 +357,20 @@ public struct ChronoIsleHomeView: View {
                         }
                     }
 
+                    HStack {
+                        Text("自訂長度")
+                            .font(IsleTheme.body(12))
+                            .foregroundStyle(IsleTheme.mistSecondary)
+                        Spacer()
+                        Stepper(value: $selectedMinutes, in: 5...180, step: 5) {
+                            Text("\(selectedMinutes) 分鐘")
+                                .font(IsleTheme.numeric(13, weight: .bold))
+                                .foregroundStyle(IsleTheme.foamIvory)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        .fixedSize()
+                    }
+
                     Button {
                         HapticAlarmEngine.shared.playSuccessPulse()
                         _ = store.startBuildSession(title: buildTitle, durationMinutes: selectedMinutes, now: now)
@@ -397,6 +425,16 @@ public struct ChronoIsleHomeView: View {
 
     // MARK: - Actions
 
+    /// 詳情關掉後取消選取框；要開箱的話，等這張 sheet 收完才能再彈揭曉畫面。
+    private func finishInspecting() {
+        selectedBuildingID = nil
+        selectedTile = nil
+        if let id = pendingUnboxID {
+            pendingUnboxID = nil
+            reveal = store.unboxForReveal(id: id)
+        }
+    }
+
     private func handleBuildingTap(_ id: UUID) {
         HapticAlarmEngine.shared.playHardwareClick()
         if moveSourceID != nil {
@@ -417,7 +455,9 @@ public struct ChronoIsleHomeView: View {
                 selectedTile = nil
                 showToast("已將建築移動至 (\(gx), \(gy))")
             } else {
+                // 保留搬家模式，讓使用者直接改點另一塊空地
                 showToast("該地塊已被佔用，請另選空地")
+                return
             }
             moveSourceID = nil
             return
@@ -432,10 +472,19 @@ public struct ChronoIsleHomeView: View {
     }
 
     private func showToast(_ text: String) {
-        toastMessage = text
+        withAnimation { toastMessage = text }
+    }
+
+    /// 只清掉正在顯示的那一則；被它擋在後面的完工通知會接著顯示。
+    private func dismissToast(_ text: String) {
+        if toastMessage == text {
+            toastMessage = nil
+        } else if store.statusBannerMessage == text {
+            store.statusBannerMessage = nil
+        }
     }
 
     private func formatTimer(_ seconds: Int) -> String {
-        String(format: "%02d:%02d", seconds / 60, seconds % 60)
+        IsleTimeFormat.countdown(seconds)
     }
 }

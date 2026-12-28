@@ -13,6 +13,7 @@ public struct ScheduleEditorSheet: View {
     @State private var appliesToAllApps: Bool
     @State private var assignedAppIDs: Set<UUID>
     @State private var isEnabled: Bool
+    @State private var showLockedAlert = false
 
     public init(existing: ScheduleRule?) {
         self.existing = existing
@@ -116,7 +117,10 @@ public struct ScheduleEditorSheet: View {
                     Button("儲存") {
                         let rule = builtRulePreview()
                         if existing != nil {
-                            _ = store.updateSchedule(rule)
+                            guard store.updateSchedule(rule) else {
+                                showLockedAlert = true
+                                return
+                            }
                         } else {
                             store.addSchedule(rule)
                         }
@@ -124,6 +128,11 @@ public struct ScheduleEditorSheet: View {
                     }
                     .disabled(weekdays.isEmpty)
                 }
+            }
+            .alert("這條排程鎖定中", isPresented: $showLockedAlert) {
+                Button("知道了", role: .cancel) {}
+            } message: {
+                Text("鎖定期間只能加嚴：可以延長時段、增加星期或 App，但不能縮短或移除。")
             }
         }
     }

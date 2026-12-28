@@ -30,33 +30,31 @@ public struct TriggerAlarmIntent: AppIntent {
             }
         }
 
-        let app: MonitoredApp
+        let now = Date()
+        let requested: MonitoredApp?
         if let name = appNameOverride,
-           !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let found = store.findApp(named: name) {
-            app = found
-        } else if let targetApp, let found = store.findApp(id: targetApp.id) {
-            app = found
-        } else if let lastDetected = store.state.lastDetectedAppName,
-                  let found = store.findApp(named: lastDetected) {
-            app = found
-        } else if let first = store.state.monitoredApps.first {
-            app = first
+           !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            requested = store.findApp(named: name)
+        } else if let targetApp {
+            requested = store.findApp(id: targetApp.id)
+        } else if let heartbeat = store.state.lastShortcutHeartbeatAt,
+                  now.timeIntervalSince(heartbeat) < 60,
+                  let lastDetected = store.state.lastDetectedAppName {
+            // 只沿用剛剛檢查過的那個 App，太舊的紀錄會張冠李戴
+            requested = store.findApp(named: lastDetected)
         } else {
-            app = MonitoredAppPreset.catalog[0].toMonitoredApp()
+            requested = nil
         }
 
-        let decision = RuleEngine.evaluate(appID: app.id, in: store.state, at: Date())
-        let ruleTitle: String
-        switch decision {
-        case .blocked(let reason, _):
-            ruleTitle = reason.title
-        case .allowed:
-            // Even if shortcut was triggered manually or at boundary, fire breach warning
-            ruleTitle = "捷徑即時攔截"
+        let resolution = PurposeGate.resolve(app: requested, in: store.state, at: now)
+        if case .blocked(let reason, let app) = resolution.decision {
+            AlarmCoordinator.shared.triggerBreach(app: app, ruleTitle: reason.title)
+        } else if resolution.needsPurpose, let app = resolution.app {
+            AppRouter.shared.askPurpose(for: app)
+        } else {
+            // 有通行證或開放時段：不該罵人，說明一下就好
+            store.statusBannerMessage = "現在是開放時段，沒有攔截。想看警報長什麼樣，可到「防線」試拉。"
         }
-
-        AlarmCoordinator.shared.triggerBreach(app: app, ruleTitle: ruleTitle)
         return .result()
     }
 }

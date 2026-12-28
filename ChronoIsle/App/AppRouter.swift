@@ -41,8 +41,26 @@ public final class AppRouter {
     public var presentQuickLockSheet: Bool = false
     public var presentYearInReview: Bool = false
     public var presentPostcardShare: Bool = false
+    /// 開放時段打開容易分心的 App 時，先問要做什麼。
+    public var purposeGateApp: MonitoredApp?
 
     private init() {}
+
+    /// 警報或目的畫面要蓋上來時，先收掉已打開的頁面；iOS 不會在一張頁面後面再疊新的。
+    public func closeSheets() {
+        presentEmergencySheet = false
+        presentOnboardingWizard = false
+        presentQuickLockSheet = false
+        presentYearInReview = false
+        presentPostcardShare = false
+    }
+
+    /// 設定精靈正在測試捷徑時不打斷，讓使用者切回來就看到測試結果。
+    public func askPurpose(for app: MonitoredApp) {
+        guard !presentOnboardingWizard else { return }
+        closeSheets()
+        purposeGateApp = app
+    }
 
     public func routeToSilentEmergencyPass(forAppID appID: UUID?) {
         AlarmCoordinator.shared.dismissActiveBreach(outcome: .escalatedToEmergency)
@@ -52,9 +70,16 @@ public final class AppRouter {
         presentEmergencySheet = true
     }
 
-    public func routeToEmergencyPassFromBreach(forAppID appID: UUID?) {
+    private func registerWebsiteTargetIfNeeded(from app: MonitoredApp?) {
+        guard let domain = app?.websiteDomain else { return }
+        _ = PhonebiaStore.shared.websiteTarget(forDomain: domain, register: true)
+    }
+
+    public func routeToEmergencyPassFromBreach(forAppID appID: UUID?, app: MonitoredApp? = nil) {
+        let breachedApp = app ?? AlarmCoordinator.shared.activeBreach?.app
         AlarmCoordinator.shared.dismissActiveBreach(outcome: .escalatedToEmergency)
         AlarmAudioEngine.shared.stop(restoreVolume: true)
+        registerWebsiteTargetIfNeeded(from: breachedApp)
         emergencyPreselectedAppID = appID
         emergencyFromActiveBreach = true
         presentEmergencySheet = true
@@ -77,14 +102,7 @@ public final class AppRouter {
             }
             let targetApp: MonitoredApp
             if let siteParam, !siteParam.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let domain = BlockedWebsite.normalizeDomain(siteParam)
-                let websiteName = "網站：\(domain)"
-                targetApp = store.findApp(named: websiteName) ?? MonitoredApp(
-                    name: websiteName,
-                    urlScheme: "https://\(domain)",
-                    symbolName: "globe",
-                    accentHex: "#DC2626"
-                )
+                targetApp = store.websiteTarget(forDomain: siteParam, register: false)
             } else if let appParam, let matched = store.findApp(named: appParam) {
                 targetApp = matched
             } else if let first = store.state.monitoredApps.first {
@@ -109,9 +127,8 @@ public final class AppRouter {
 
         case "emergency":
             if let siteParam, !siteParam.isEmpty {
-                let domain = BlockedWebsite.normalizeDomain(siteParam)
-                let matchedID = store.findApp(named: "網站：\(domain)")?.id
-                routeToSilentEmergencyPass(forAppID: matchedID)
+                let target = store.websiteTarget(forDomain: siteParam, register: true)
+                routeToSilentEmergencyPass(forAppID: target.id)
             } else {
                 let matchedID = appParam.flatMap { store.findApp(named: $0)?.id }
                 routeToSilentEmergencyPass(forAppID: matchedID)

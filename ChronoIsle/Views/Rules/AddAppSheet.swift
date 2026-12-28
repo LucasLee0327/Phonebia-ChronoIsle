@@ -50,7 +50,7 @@ public struct AddAppSheet: View {
                                     get: { app.isEnabled },
                                     set: { _ in
                                         HapticAlarmEngine.shared.playHardwareClick()
-                                        store.toggleAppEnabled(id: app.id)
+                                        _ = store.toggleAppEnabled(id: app.id)
                                     }
                                 ))
                                 .labelsHidden()
@@ -121,6 +121,7 @@ public struct AddAppSheet: View {
                 }
             }
             .searchable(text: $searchText, prompt: "搜尋 App 名稱或分類")
+            .ruleGuardAlert()
             .navigationTitle("選擇受控 App")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

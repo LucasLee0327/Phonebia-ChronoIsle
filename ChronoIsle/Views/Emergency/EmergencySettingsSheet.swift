@@ -12,21 +12,22 @@ public struct EmergencySettingsSheet: View {
     public var body: some View {
         NavigationStack {
             Form {
-                Section("⚡ 極速短時通行（急用秒開）") {
-                    Toggle("啟用免等待極速短時通行", isOn: $config.instantPassEnabled)
+                Section("快速通行") {
+                    Toggle("允許不用等待的快速通行", isOn: $config.instantPassEnabled)
                     if config.instantPassEnabled {
                         Picker("超短通行時長", selection: $config.instantPassDurationMinutes) {
                             Text("1 分鐘").tag(1)
                             Text("2 分鐘（建議）").tag(2)
                             Text("3 分鐘").tag(3)
                         }
+                        Stepper("每天最多：\(config.dailyInstantPassLimit) 次", value: $config.dailyInstantPassLimit, in: 1...10)
                     }
-                    Text("點擊後免等待立刻放行並開啟目標 App；靠極短時效防止滑手機，到期立即恢復封鎖。")
+                    Text("時間很短，只夠收驗證碼或回一句話。剛被攔下的 5 分鐘內不能用。")
                         .font(.caption)
                         .foregroundStyle(IsleTheme.silverHalideSecondary)
                 }
 
-                Section("一般長時通行・冷靜等待時間（全程無聲）") {
+                Section("一般申請要等多久") {
                     Picker("基礎冷靜秒數", selection: $config.cooldownSeconds) {
                         Text("5 秒").tag(5)
                         Text("10 秒").tag(10)
@@ -37,8 +38,8 @@ public struct EmergencySettingsSheet: View {
                     }
                 }
 
-                Section("驗證阻力選項") {
-                    Picker("摩擦模式", selection: $config.frictionMode) {
+                Section("申請時的確認方式") {
+                    Picker("確認方式", selection: $config.frictionMode) {
                         ForEach(EmergencyFrictionMode.allCases) { mode in
                             Text(mode.displayName).tag(mode)
                         }
@@ -61,8 +62,8 @@ public struct EmergencySettingsSheet: View {
                     }
                 }
 
-                Section("⏰ 嚴格到期執行（時間到絕不放水）") {
-                    Toggle("時間一到於背景強制拉響警報", isOn: $config.strictPassExpiryAlarm)
+                Section("時間到的時候") {
+                    Toggle("時間到時如果還沒離開就響警報", isOn: $config.strictPassExpiryAlarm)
                     Toggle("離開 App 時自動收回剩餘通行時間", isOn: $config.autoRevokePassOnAppClose)
                     HStack(spacing: 6) {
                         Image(systemName: store.hasVerifiedAppCloseAutomation ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -78,7 +79,7 @@ public struct EmergencySettingsSheet: View {
                         .foregroundStyle(IsleTheme.silverHalideSecondary)
                 }
 
-                Section("誠實配額與懲罰") {
+                Section("每天的申請次數") {
                     Toggle("啟用每日免費額度限制", isOn: $config.dailyQuotaEnabled)
                     if config.dailyQuotaEnabled {
                         Stepper("每日免費次數：\(config.dailyFreeQuota) 次", value: $config.dailyFreeQuota, in: 1...5)
@@ -86,7 +87,8 @@ public struct EmergencySettingsSheet: View {
                     }
                 }
             }
-            .navigationTitle("緊急通道防作弊設定")
+            .ruleGuardAlert()
+            .navigationTitle("緊急通行設定")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -94,8 +96,7 @@ public struct EmergencySettingsSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("儲存") {
-                        store.updateEmergencyConfig(config)
-                        dismiss()
+                        if store.updateEmergencyConfig(config) { dismiss() }
                     }
                 }
             }

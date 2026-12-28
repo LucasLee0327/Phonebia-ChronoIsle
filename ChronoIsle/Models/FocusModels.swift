@@ -7,6 +7,8 @@ public struct FocusTimerSession: Identifiable, Codable, Hashable, Sendable {
     public var targetEndAt: Date
     public var durationMinutes: Int
     public var isActive: Bool
+    /// 開工前已存在的即時鎖定；提早收工時用來還原。
+    public var priorQuickLock: QuickLockSession?
 
     public init(
         id: UUID = UUID(),
@@ -14,8 +16,10 @@ public struct FocusTimerSession: Identifiable, Codable, Hashable, Sendable {
         startedAt: Date = Date(),
         targetEndAt: Date,
         durationMinutes: Int,
-        isActive: Bool = true
+        isActive: Bool = true,
+        priorQuickLock: QuickLockSession? = nil
     ) {
+        self.priorQuickLock = priorQuickLock
         self.id = id
         self.title = title
         self.startedAt = startedAt
@@ -32,6 +36,7 @@ public struct FocusTimerSession: Identifiable, Codable, Hashable, Sendable {
         self.targetEndAt = try container.decode(Date.self, forKey: .targetEndAt)
         self.durationMinutes = max(1, try container.decodeIfPresent(Int.self, forKey: .durationMinutes) ?? 25)
         self.isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive) ?? true
+        self.priorQuickLock = try container.decodeIfPresent(QuickLockSession.self, forKey: .priorQuickLock)
     }
 
     public func remainingSeconds(at date: Date = Date()) -> Int {
@@ -132,7 +137,9 @@ public enum LifeWeeksCalculator {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> Int {
-        max(1, min(52, calendar.component(.weekOfYear, from: now)))
+        // 不用 weekOfYear：年底幾天會被算成「隔年第 1 週」，進度會突然歸零
+        let day = calendar.ordinality(of: .day, in: .year, for: now) ?? 1
+        return max(1, min(52, (day - 1) / 7 + 1))
     }
 
     public static func hourlyFocusMinutes(

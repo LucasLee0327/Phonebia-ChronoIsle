@@ -36,28 +36,24 @@ public struct CheckAppAccessIntent: AppIntent {
             isCallActive = false
         }
 
-        let resolvedApp: MonitoredApp?
-        let decision: AccessDecision
+        let requested: MonitoredApp?
         if let name = appNameOverride, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if let recordedApp = store.recordShortcutHeartbeat(appName: name, autoRegisterIfMissing: true, at: now) {
-                resolvedApp = recordedApp
-                decision = RuleEngine.evaluate(appID: recordedApp.id, in: store.state, at: now, isCallActive: isCallActive)
-            } else {
-                resolvedApp = store.findApp(named: name)
-                decision = RuleEngine.evaluate(appName: name, in: store.state, at: now, isCallActive: isCallActive)
+            guard let app = store.recordShortcutHeartbeat(appName: name, autoRegisterIfMissing: true, at: now) else {
+                return .result(value: false)
             }
-        } else if let targetApp {
-            store.setUniversalShortcutConfigured(true)
-            store.markShortcutConfigured(id: targetApp.id, configured: true)
-            resolvedApp = store.findApp(id: targetApp.id)
-            decision = RuleEngine.evaluate(appID: targetApp.id, in: store.state, at: now, isCallActive: isCallActive)
-        } else if let first = store.state.monitoredApps.first {
-            resolvedApp = first
-            decision = RuleEngine.evaluate(appID: first.id, in: store.state, at: now, isCallActive: isCallActive)
+            requested = app
+        } else if let targetApp, let app = store.findApp(id: targetApp.id) {
+            // 單一 App 模式也要留下心跳，否則首頁會一直顯示捷徑未偵測
+            store.recordShortcutHeartbeat(appName: app.name, autoRegisterIfMissing: false, at: now)
+            requested = app
         } else {
-            resolvedApp = nil
-            decision = .allowed(.notMonitored)
+            store.recordNamelessHeartbeat(at: now)
+            requested = nil
         }
+
+        let resolution = PurposeGate.resolve(app: requested, in: store.state, at: now, isCallActive: isCallActive)
+        let resolvedApp = resolution.app
+        let decision = resolution.decision
 
         switch decision {
         case .allowed(.emergencyPass(let pass)):
@@ -75,7 +71,7 @@ public struct CheckAppAccessIntent: AppIntent {
                 NotificationService.shared.scheduleEmergencyPassExpiryNotifications(for: pass, strictMode: true)
                 PassEnforcementService.shared.armEnforcement(for: pass, openedAt: now)
             }
-        case .allowed(.outsideRestrictedHours):
+        case .allowed(.outsideRestrictedHours) where !resolution.needsPurpose:
             if let app = resolvedApp {
                 store.startTrackedSession(
                     app: app,
@@ -89,6 +85,6 @@ public struct CheckAppAccessIntent: AppIntent {
             break
         }
 
-        return .result(value: decision.isBlocked)
+        return .result(value: resolution.shouldIntercept)
     }
 }

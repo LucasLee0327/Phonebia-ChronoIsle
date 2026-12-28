@@ -17,16 +17,16 @@ public struct IsleTileInspectorSheet: View {
     @State private var store = PhonebiaStore.shared
     public let target: Target
     public let onStartMove: (UUID) -> Void
-    public let onUnboxedFeedback: (IsleBuildingInstance) -> Void
+    public let onUnbox: (UUID) -> Void
 
     public init(
         target: Target,
         onStartMove: @escaping (UUID) -> Void,
-        onUnboxedFeedback: @escaping (IsleBuildingInstance) -> Void
+        onUnbox: @escaping (UUID) -> Void
     ) {
         self.target = target
         self.onStartMove = onStartMove
-        self.onUnboxedFeedback = onUnboxedFeedback
+        self.onUnbox = onUnbox
     }
 
     public var body: some View {
@@ -66,12 +66,17 @@ public struct IsleTileInspectorSheet: View {
             if b.isGiftBox { return "待拆驚喜禮盒" }
             return b.definition.name
         case .emptyTile(let x, let y):
-            return "空地 (\(x), \(y))"
+            return "空地 · 第 \(y + 1) 排第 \(x + 1) 格"
         }
     }
 
     @ViewBuilder
     private func buildingDetail(_ b: IsleBuildingInstance) -> some View {
+        IsleMiniatureView(instance: b, time: .day)
+            .frame(maxWidth: .infinity)
+            .frame(height: 190)
+            .background(IsleMiniatureBackdrop())
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         if b.isGiftBox {
             IsleCard(borderColor: IsleTheme.dawnAmber.opacity(0.6)) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -81,18 +86,16 @@ public struct IsleTileInspectorSheet: View {
                     Text(b.earnedReason)
                         .font(IsleTheme.body(14))
                         .foregroundStyle(IsleTheme.mistSecondary)
-                    Text("座標 (\(b.gridX), \(b.gridY)) · 點擊下方按鈕拆開驚喜奇蹟建築！")
-                        .font(IsleTheme.numeric(12))
+                    Text("點擊下方按鈕，看看裡面是哪一座奇蹟建築！")
+                        .font(IsleTheme.body(12, weight: .medium))
                         .foregroundStyle(IsleTheme.dawnAmber)
                 }
             }
 
             Button {
-                HapticAlarmEngine.shared.playSuccessPulse()
-                if let unboxed = store.unboxGift(id: b.id) {
-                    dismiss()
-                    onUnboxedFeedback(unboxed)
-                }
+                HapticAlarmEngine.shared.playHardwareClick()
+                onUnbox(b.id)
+                dismiss()
             } label: {
                 Label("立即開箱揭曉建築", systemImage: "gift.fill")
                     .frame(maxWidth: .infinity)
@@ -103,9 +106,6 @@ public struct IsleTileInspectorSheet: View {
             IsleCard(borderColor: b.isRuined ? IsleTheme.breakingRed.opacity(0.65) : def.rarity.color.opacity(0.55)) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(IsleTheme.color(fromHex: def.secondaryHex))
-                            .frame(width: 14, height: 14)
                         Text(def.name)
                             .font(IsleTheme.display(20, weight: .bold))
                             .foregroundStyle(IsleTheme.foamIvory)
@@ -129,8 +129,7 @@ public struct IsleTileInspectorSheet: View {
                         Text("座標位置")
                             .foregroundStyle(IsleTheme.mistSecondary)
                         Spacer()
-                        Text("Grid (\(b.gridX), \(b.gridY))")
-                            .font(IsleTheme.numeric(13))
+                        Text("第 \(b.gridY + 1) 排 · 第 \(b.gridX + 1) 格")
                             .foregroundStyle(IsleTheme.foamIvory)
                     }
                     HStack {
@@ -205,7 +204,7 @@ public struct IsleTileInspectorSheet: View {
         let warehouse = store.state.isleWorld.warehouseBuildings
         IsleCard {
             VStack(alignment: .leading, spacing: 6) {
-                Text("空白地塊 (\(gx), \(gy))")
+                Text("這裡還是一片草地")
                     .font(IsleTheme.display(18, weight: .bold))
                     .foregroundStyle(IsleTheme.foamIvory)
                 Text("完成一場專注開工就會自動在此空投禮盒，也可以從倉庫直接擺放已收集的建築。")
@@ -223,9 +222,8 @@ public struct IsleTileInspectorSheet: View {
                     dismiss()
                 } label: {
                     HStack(spacing: 12) {
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(IsleTheme.color(fromHex: item.definition.secondaryHex))
-                            .frame(width: 24, height: 24)
+                        IsleMiniatureView(instance: item)
+                            .frame(width: 46, height: 56)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.isGiftBox ? "🎁 待拆禮盒" : item.definition.name)
                                 .font(IsleTheme.display(15, weight: .semibold))

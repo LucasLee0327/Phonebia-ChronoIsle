@@ -264,6 +264,11 @@ public struct PhonebiaState: Codable, Hashable, Sendable {
     public var isleWorld: IsleWorldState
     public var meetingSilentUntil: Date?
     public var lastAppClosedSignalAt: Date?
+    public var openHours: OpenHoursConfig
+    public var purposeGrants: [PurposeGrant]
+    /// 封鎖進行中不能把規則改鬆。
+    public var protectRulesWhileBlocked: Bool
+    public var hasReceivedStarterGift: Bool
 
     public init(
         schemaVersion: Int = 3,
@@ -304,7 +309,11 @@ public struct PhonebiaState: Codable, Hashable, Sendable {
         qrKeyConfig: QRKeyConfig = QRKeyConfig(),
         isleWorld: IsleWorldState = IsleWorldState(),
         meetingSilentUntil: Date? = nil,
-        lastAppClosedSignalAt: Date? = nil
+        lastAppClosedSignalAt: Date? = nil,
+        openHours: OpenHoursConfig = OpenHoursConfig(),
+        purposeGrants: [PurposeGrant] = [],
+        protectRulesWhileBlocked: Bool = true,
+        hasReceivedStarterGift: Bool = false
     ) {
         self.schemaVersion = schemaVersion
         self.monitoredApps = monitoredApps
@@ -345,6 +354,10 @@ public struct PhonebiaState: Codable, Hashable, Sendable {
         self.isleWorld = isleWorld
         self.meetingSilentUntil = meetingSilentUntil
         self.lastAppClosedSignalAt = lastAppClosedSignalAt
+        self.openHours = openHours
+        self.purposeGrants = purposeGrants
+        self.protectRulesWhileBlocked = protectRulesWhileBlocked
+        self.hasReceivedStarterGift = hasReceivedStarterGift
     }
 
     public init(from decoder: Decoder) throws {
@@ -388,6 +401,11 @@ public struct PhonebiaState: Codable, Hashable, Sendable {
         self.isleWorld = try container.decodeIfPresent(IsleWorldState.self, forKey: .isleWorld) ?? IsleWorldState()
         self.meetingSilentUntil = try container.decodeIfPresent(Date.self, forKey: .meetingSilentUntil)
         self.lastAppClosedSignalAt = try container.decodeIfPresent(Date.self, forKey: .lastAppClosedSignalAt)
+        self.openHours = try container.decodeIfPresent(OpenHoursConfig.self, forKey: .openHours) ?? OpenHoursConfig()
+        self.purposeGrants = try container.decodeIfPresent([PurposeGrant].self, forKey: .purposeGrants) ?? []
+        self.protectRulesWhileBlocked = try container.decodeIfPresent(Bool.self, forKey: .protectRulesWhileBlocked) ?? true
+        // 舊使用者早就開始玩了，不補發新手禮
+        self.hasReceivedStarterGift = try container.decodeIfPresent(Bool.self, forKey: .hasReceivedStarterGift) ?? true
     }
 
     public static func seededDefault(now: Date = Date()) -> PhonebiaState {
@@ -412,7 +430,7 @@ public struct PhonebiaState: Codable, Hashable, Sendable {
             isEnabled: false
         )
 
-        return PhonebiaState(
+        var seeded = PhonebiaState(
             schemaVersion: 3,
             monitoredApps: [facebook, instagram],
             schedules: [overnightSchedule, daytimeFocusSchedule],
@@ -425,6 +443,9 @@ public struct PhonebiaState: Codable, Hashable, Sendable {
             lastSignedAt: now,
             hasCompletedOnboarding: false
         )
+        // 新使用者從「標準」開始：手機靜音時不出聲，避免上課、開會當場出糗
+        DefenseStrength.standard.apply(to: &seeded)
+        return seeded
     }
 
     public func hasUnfixedRuins(

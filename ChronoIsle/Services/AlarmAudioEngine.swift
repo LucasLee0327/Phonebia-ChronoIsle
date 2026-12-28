@@ -42,7 +42,9 @@ public final class AlarmAudioEngine {
     // MARK: - Public Controls
 
     public func startAlarm(settings: AlarmSettings, appName: String, interruptOtherAudio: Bool = false) {
-        stop(restoreVolume: true, deactivateSession: false)
+        // 重新響鈴時沿用第一次記下的原始音量；先還原再調高會因為系統非同步生效而變小聲。
+        let originalVolume = didBoostSystemVolume ? savedOriginalSystemVolume : nil
+        stop(restoreVolume: false, deactivateSession: false)
         isPlaying = true
         isPreviewing = false
         currentAlarmSettings = settings
@@ -53,7 +55,15 @@ public final class AlarmAudioEngine {
         refreshHeadphoneStatus()
 
         let effectiveTarget = computeEffectiveVolume(settings: settings)
-        if settings.boostSystemVolume {
+        if let originalVolume {
+            if settings.boostSystemVolume {
+                savedOriginalSystemVolume = originalVolume
+                didBoostSystemVolume = true
+                setSystemVolume(max(originalVolume, effectiveTarget))
+            } else {
+                setSystemVolume(originalVolume)
+            }
+        } else if settings.boostSystemVolume {
             boostSystemVolumeIfNeeded(targetVolume: effectiveTarget)
         }
 
@@ -243,14 +253,12 @@ public final class AlarmAudioEngine {
                 Task { @MainActor [weak self] in
                     guard let self, self.isPlaying, !self.isPreviewing, let cfg = self.currentAlarmSettings else { return }
                     let vol = self.computeEffectiveVolume(settings: cfg)
-                    if let nextItem = self.pickNextCustomSound(settings: cfg, avoiding: self.lastPlayedCustomID) {
-                        _ = self.startCustomClipWithPauseLoop(
-                            item: nextItem,
-                            settings: cfg,
-                            targetVolume: vol,
-                            rampUpSeconds: 0.0
-                        )
-                    } else {
+                    let nextItem = self.pickNextCustomSound(settings: cfg, avoiding: self.lastPlayedCustomID)
+                    let started = nextItem.map {
+                        self.startCustomClipWithPauseLoop(item: $0, settings: cfg, targetVolume: vol, rampUpSeconds: 0.0)
+                    } ?? false
+                    if !started {
+                        // 檔案不見或壞掉時改播內建鈴聲，不能讓警報無聲中斷。
                         self.startWAVLoop(profile: .classicAlarm, targetVolume: vol, rampUpSeconds: 0.0)
                     }
                 }
@@ -448,7 +456,13 @@ public final class AlarmAudioEngine {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.refreshHeadphoneStatus()
+                guard let self else { return }
+                let wasConnected = self.isHeadphoneConnected
+                self.refreshHeadphoneStatus()
+                // 響鈴途中才接上耳機，也要立刻套用耳機音量上限。
+                if self.isHeadphoneConnected, !wasConnected, self.isPlaying, let settings = self.currentAlarmSettings {
+                    self.player?.setVolume(self.computeEffectiveVolume(settings: settings), fadeDuration: 0.1)
+                }
             }
         }
     }

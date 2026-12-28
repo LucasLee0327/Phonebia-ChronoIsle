@@ -29,8 +29,8 @@ public final class NotificationService {
         let totalSeconds = pass.expiresAt.timeIntervalSinceNow
         if totalSeconds > 75 {
             let warnContent = UNMutableNotificationContent()
-            warnContent.title = "緊急通行證即將到期"
-            warnContent.body = "\(pass.appName) 剩餘 1 分鐘通行時間，請準備收尾關閉。"
+            warnContent.title = "還剩 1 分鐘"
+            warnContent.body = "你打開 \(pass.appName) 是為了「\(pass.reason)」，差不多可以收尾了。"
             warnContent.sound = .default
             warnContent.interruptionLevel = strictMode ? .timeSensitive : .active
 
@@ -69,8 +69,8 @@ public final class NotificationService {
                 }
             } else {
                 let expireContent = UNMutableNotificationContent()
-                expireContent.title = "通行證已到期"
-                expireContent.body = "\(pass.appName) 已自動恢復封鎖警戒。"
+                expireContent.title = "時間到了"
+                expireContent.body = "「\(pass.reason)」的時間用完了，離開 \(pass.appName) 吧。"
                 expireContent.sound = .default
                 expireContent.interruptionLevel = .active
 
@@ -82,6 +82,17 @@ public final class NotificationService {
                     identifier: "chronoisle.pass.expire.0.\(pass.appID.uuidString)",
                     content: expireContent,
                     trigger: expireTrigger
+                ))
+
+                // iOS 不讓側載 App 直接關掉別的 App；滑過頭時再推一把
+                let followUp = UNMutableNotificationContent()
+                followUp.title = "還在 \(pass.appName) 嗎？"
+                followUp.body = "已經超過 3 分鐘了，先停在這裡。已經離開的話不用理會。"
+                followUp.sound = .default
+                center.add(UNNotificationRequest(
+                    identifier: "chronoisle.pass.expire.1.\(pass.appID.uuidString)",
+                    content: followUp,
+                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: totalSeconds + 180, repeats: false)
                 ))
             }
         }
@@ -129,10 +140,9 @@ public final class NotificationService {
 
     public func scheduleBackgroundEscapeReminder(appName: String) {
         let content = UNMutableNotificationContent()
-        content.title = "警報尚未解除"
-        content.body = "偵測到離開 Chrono Isle，\(appName) 仍處於禁止時段，請回畫面確認關閉。"
-        content.sound = .default
-        content.interruptionLevel = .timeSensitive
+        content.title = "很好，手機放著就好"
+        content.body = "不用回來按任何東西。離開 \(appName) 滿 30 秒，這次就算守住了。"
+        content.interruptionLevel = .passive
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1.5, repeats: false)
         let req = UNNotificationRequest(
@@ -166,6 +176,15 @@ public final class NotificationService {
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
     }
 
+    /// 下一個 21:30；今晚已過就排明晚，否則睡前才開 App 的人永遠收不到提醒。
+    nonisolated public static func nextNightlyReminderDate(after now: Date, calendar: Calendar = .current) -> Date? {
+        calendar.nextDate(
+            after: now,
+            matching: DateComponents(hour: 21, minute: 30, second: 0),
+            matchingPolicy: .nextTime
+        )
+    }
+
     public func scheduleNightlyIslandReminder(
         enabled: Bool,
         unopenedGiftCount: Int,
@@ -179,10 +198,8 @@ public final class NotificationService {
 
         guard enabled, (unopenedGiftCount > 0 || ruinedBuildingCount > 0) else { return }
 
-        var comps = calendar.dateComponents([.year, .month, .day], from: now)
-        comps.hour = 21
-        comps.minute = 30
-        guard let fireDate = calendar.date(from: comps), fireDate > now else { return }
+        guard let fireDate = Self.nextNightlyReminderDate(after: now, calendar: calendar) else { return }
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
 
         let content = UNMutableNotificationContent()
         if unopenedGiftCount > 0 && ruinedBuildingCount > 0 {

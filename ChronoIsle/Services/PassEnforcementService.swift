@@ -87,6 +87,8 @@ public final class PassEnforcementService {
             return
         }
         guard pass.expiresAt > Date() else { return }
+        // 到期時若是開放時段就不必響警報，通知提醒即可
+        guard PurposeGate.isUnderRestriction(appID: pass.appID, in: store.state, at: pass.expiresAt) else { return }
         guard let effectiveOpenedAt = openedAt ?? lastOpenedAt(for: pass.appID),
               effectiveOpenedAt >= pass.issuedAt else {
             return

@@ -78,6 +78,25 @@ public struct ScheduleRule: Identifiable, Codable, Hashable, Sendable {
         return lockInUntil > date
     }
 
+    private var coveredWeekMinutes: Set<Int> {
+        let length = isOvernight ? 1440 - startMinute + endMinute : endMinute - startMinute
+        return Set(weekdays.flatMap { day in
+            (0..<length).map { ((day - 1) * 1440 + startMinute + $0) % (7 * 1440) }
+        })
+    }
+
+    /// 是否至少和 `other` 一樣嚴格：涵蓋同樣的時間與 App，且沒有停用或提早解鎖。
+    public func isAtLeastAsStrict(as other: ScheduleRule) -> Bool {
+        guard isEnabled || !other.isEnabled else { return false }
+        if let otherLock = other.lockInUntil {
+            guard let lockInUntil, lockInUntil >= otherLock else { return false }
+        }
+        if !appliesToAllApps {
+            guard !other.appliesToAllApps, assignedAppIDs.isSuperset(of: other.assignedAppIDs) else { return false }
+        }
+        return coveredWeekMinutes.isSuperset(of: other.coveredWeekMinutes)
+    }
+
     public func applies(to appID: UUID) -> Bool {
         appliesToAllApps || assignedAppIDs.contains(appID)
     }

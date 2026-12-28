@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum StrictnessLevel: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
@@ -32,6 +33,7 @@ public struct MonitoredApp: Identifiable, Codable, Hashable, Sendable {
     public var shortcutConfigured: Bool
     public var lastInterceptedAt: Date?
     public var createdAt: Date
+    public var role: AppRole
 
     public init(
         id: UUID = UUID(),
@@ -43,7 +45,8 @@ public struct MonitoredApp: Identifiable, Codable, Hashable, Sendable {
         strictness: StrictnessLevel = .standard,
         shortcutConfigured: Bool = false,
         lastInterceptedAt: Date? = nil,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        role: AppRole? = nil
     ) {
         self.id = id
         self.name = name
@@ -55,6 +58,7 @@ public struct MonitoredApp: Identifiable, Codable, Hashable, Sendable {
         self.shortcutConfigured = shortcutConfigured
         self.lastInterceptedAt = lastInterceptedAt
         self.createdAt = createdAt
+        self.role = role ?? AppRole.inferred(fromName: name)
     }
 
     public init(from decoder: Decoder) throws {
@@ -69,6 +73,31 @@ public struct MonitoredApp: Identifiable, Codable, Hashable, Sendable {
         self.shortcutConfigured = try container.decodeIfPresent(Bool.self, forKey: .shortcutConfigured) ?? false
         self.lastInterceptedAt = try container.decodeIfPresent(Date.self, forKey: .lastInterceptedAt)
         self.createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.role = try container.decodeIfPresent(AppRole.self, forKey: .role) ?? AppRole.inferred(fromName: name)
+    }
+
+    private static let websiteNamePrefix = "網站："
+
+    /// 由網域推導出固定 ID，讓同一個網站的警報次數與通行證對得起來。
+    public static func website(domain: String) -> MonitoredApp {
+        let b = Array(SHA256.hash(data: Data("chronoisle.website.\(domain)".utf8)))
+        let id = UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                             b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
+        return MonitoredApp(
+            id: id,
+            name: websiteNamePrefix + domain,
+            urlScheme: "https://\(domain)",
+            symbolName: "globe",
+            accentHex: "#DC2626",
+            role: .essential
+        )
+    }
+
+    /// 這個對象若是 Safari 網站，回傳其網域。
+    public var websiteDomain: String? {
+        guard name.hasPrefix(Self.websiteNamePrefix) else { return nil }
+        let domain = String(name.dropFirst(Self.websiteNamePrefix.count))
+        return domain.isEmpty ? nil : domain
     }
 
     public var launchURL: URL? {
