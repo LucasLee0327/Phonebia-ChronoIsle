@@ -17,12 +17,8 @@ concurrency:
 jobs:
   check:
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
-    # macos-15 常常排不到主機，兩種都試，其中一種能跑就看得出程式有沒有問題
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26, macos-15-intel]
-    runs-on: ${{ matrix.runner }}
+    # macos-15 與 macos-15-intel 常排不到主機
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +47,7 @@ jobs:
           xcodebuild test -project ChronoIsle.xcodeproj -scheme ChronoIsle \
             -destination "id=$SIM_UDID" -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY="" \
+            OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -warn-long-expression-type-checking=300' \
             > build.log 2>&1
           STATUS=$?
           # 每個 step 最多 10 則註解，因此把所有錯誤彙整成單一註解。
@@ -64,6 +61,9 @@ jobs:
           for i in range(0, min(len(seen), 80), 20):
               print('::error::' + '%0A'.join(s.replace('%', '%25') for s in seen[i:i+20]))
           PY
+          # 列出型別推斷偏慢的運算式：換新版 Xcode 時，這些最可能先逾時
+          grep -oE '[A-Za-z0-9]+\.swift:[0-9]+:[0-9]+: warning: expression took [0-9]+ms' build.log | sort -u | head -n 20 \
+            | python3 -c "import sys; t = sys.stdin.read().strip(); t and print('::notice::' + t.replace(chr(10), '%0A'))"
           grep -E "Executed [0-9]+ tests" build.log | tail -n 1 | sed 's/^/::notice::/'
           tail -n 60 build.log
           exit $STATUS
@@ -97,6 +97,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots-${{ matrix.runner }}
+          name: screenshots
           path: build/screenshots
           if-no-files-found: ignore

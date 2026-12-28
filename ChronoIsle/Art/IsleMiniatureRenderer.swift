@@ -239,6 +239,7 @@ public enum IsleMiniatureRenderer {
     }
 
     /// 兩次方框模糊，近似高斯。
+    /// 索引刻意先算成 Int：向量加減和索引寫在同一行，Xcode 26.6 會因型別推斷逾時而編譯失敗。
     private static func blurred(_ source: [V3], _ w: Int, _ h: Int, _ radius: Int) -> [V3] {
         var current = source
         var next = source
@@ -246,18 +247,31 @@ public enum IsleMiniatureRenderer {
         for _ in 0..<2 {
             for y in 0..<h {
                 var sum = V3.zero
-                for x in -radius...radius { sum += current[y * w + min(w - 1, max(0, x))] }
+                let row = y * w
+                for x in -radius...radius {
+                    let column: Int = min(w - 1, max(0, x))
+                    sum += current[row + column]
+                }
                 for x in 0..<w {
-                    next[y * w + x] = sum * inv
-                    sum += current[y * w + min(w - 1, x + radius + 1)] - current[y * w + max(0, x - radius)]
+                    next[row + x] = sum * inv
+                    let entering: Int = min(w - 1, x + radius + 1)
+                    let leaving: Int = max(0, x - radius)
+                    let change: V3 = current[row + entering] - current[row + leaving]
+                    sum += change
                 }
             }
             for x in 0..<w {
                 var sum = V3.zero
-                for y in -radius...radius { sum += next[min(h - 1, max(0, y)) * w + x] }
+                for y in -radius...radius {
+                    let line: Int = min(h - 1, max(0, y))
+                    sum += next[line * w + x]
+                }
                 for y in 0..<h {
                     current[y * w + x] = sum * inv
-                    sum += next[min(h - 1, y + radius + 1) * w + x] - next[max(0, y - radius) * w + x]
+                    let entering: Int = min(h - 1, y + radius + 1)
+                    let leaving: Int = max(0, y - radius)
+                    let change: V3 = next[entering * w + x] - next[leaving * w + x]
+                    sum += change
                 }
             }
         }
