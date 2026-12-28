@@ -15,6 +15,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.16",
+          "buildVersion": "16",
+          "date": "2026-12-28T16:48:49Z",
+          "localizedDescription": "Merge pull request #5 from LucasLee0327/claude/trusting-davinci-hroopo\n\n備份還原不再能繞過封鎖、今日額度與 PIN",
+          "downloadURL": "https://github.com/LucasLee0327/Phonebia-ChronoIsle/releases/download/v1.0.16/ChronoIsle-1.0.16-unsigned.ipa",
+          "size": 2684412,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.14",
           "buildVersion": "14",
           "date": "2026-12-28T15:23:34Z",
