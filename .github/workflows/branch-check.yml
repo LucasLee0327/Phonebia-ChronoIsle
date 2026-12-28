@@ -17,7 +17,12 @@ concurrency:
 jobs:
   check:
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
-    runs-on: macos-15
+    # macos-15 常常排不到主機，兩種都試，其中一種能跑就看得出程式有沒有問題
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -92,6 +97,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.runner }}
           path: build/screenshots
           if-no-files-found: ignore
