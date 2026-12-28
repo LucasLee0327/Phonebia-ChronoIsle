@@ -24,7 +24,9 @@ function defaultState() {
 
 async function loadState() {
   const res = await browser.storage.local.get(STORAGE_KEY);
-  return (res && res[STORAGE_KEY]) ? res[STORAGE_KEY] : defaultState();
+  const state = { ...defaultState(), ...((res && res[STORAGE_KEY]) || {}) };
+  if (!Array.isArray(state.websites)) state.websites = [];
+  return state;
 }
 
 async function saveState(state) {
