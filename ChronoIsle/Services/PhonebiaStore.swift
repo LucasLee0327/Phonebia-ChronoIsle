@@ -1457,6 +1457,8 @@ public final class PhonebiaStore {
     public enum StateBackupError: LocalizedError, Equatable, Sendable {
         case unreadableActiveStore
         case invalidBackupFormat
+        case rulesProtected
+        case settingsLocked
 
         public var errorDescription: String? {
             switch self {
@@ -1464,6 +1466,10 @@ public final class PhonebiaStore {
                 return "目前的紀錄檔暫時無法讀取，已暫停還原以避免覆蓋原有資料。"
             case .invalidBackupFormat:
                 return "這份備份檔格式不正確或已損毀，未更動你目前的島嶼資料。"
+            case .rulesProtected:
+                return "現在正在封鎖中（或今天的放鬆額度已用完），還原會換掉目前的規則。等開放時段再還原，你的資料沒有更動。"
+            case .settingsLocked:
+                return "設定已用 PIN 鎖住。請先到「防線」輸入 PIN 解鎖，再回來還原。"
             }
         }
     }
@@ -1475,10 +1481,13 @@ public final class PhonebiaStore {
         return try encoder.encode(state)
     }
 
-    public func importBackupData(_ data: Data) throws {
+    public func importBackupData(_ data: Data, now: Date = Date()) throws {
         if writeBlock == .unreadable {
             throw StateBackupError.unreadableActiveStore
         }
+        // 還原會整份換掉規則，等於一次改鬆所有設定，所以守同樣的門檻
+        if requiresPasscodeForSettings { throw StateBackupError.settingsLocked }
+        if isLooseningBlocked(at: now) { throw StateBackupError.rulesProtected }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard var decoded = try? decoder.decode(PhonebiaState.self, from: data) else {
@@ -1487,6 +1496,18 @@ public final class PhonebiaStore {
         if decoded.schemaVersion < 3 {
             decoded.schemaVersion = 3
         }
+        // 今天已用掉的次數與額度要留著，否則還原舊備份就能重新補滿。紀錄由新到舊排，所以插在最前面
+        let calendar = Calendar.current
+        let knownLogs = Set(decoded.emergencyLogs.map(\.id))
+        let todaysLogs = state.emergencyLogs.filter {
+            calendar.isDate($0.timestamp, inSameDayAs: now) && !knownLogs.contains($0.id)
+        }
+        decoded.emergencyLogs.insert(contentsOf: todaysLogs, at: 0)
+        let knownGrants = Set(decoded.purposeGrants.map(\.id))
+        let todaysGrants = state.purposeGrants.filter {
+            calendar.isDate($0.grantedAt, inSameDayAs: now) && !knownGrants.contains($0.id)
+        }
+        decoded.purposeGrants.insert(contentsOf: todaysGrants, at: 0)
         state = decoded
         pruneExpiredSessions(saveIfChanged: false)
         save()

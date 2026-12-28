@@ -153,7 +153,7 @@ public struct IsleSettingsSheet: View {
                         Label("從備份檔還原島嶼資料", systemImage: "square.and.arrow.down")
                     }
 
-                    Text("建議每月存一份備份檔到「iCloud 雲碟」，就算誤刪 App 或換手機，也能把所有建築與專注紀錄救回來。")
+                    Text("建議每月存一份備份檔到「iCloud 雲碟」，就算誤刪 App 或換手機，也能把所有建築與專注紀錄救回來。封鎖中不能還原，今天已用的次數與額度也會保留。")
                         .font(.caption)
                         .foregroundStyle(IsleTheme.mistSecondary)
                 }
