@@ -56,7 +56,7 @@ public struct EmergencyPassView: View {
                 .padding(.vertical, 12)
             }
             .background(IsleTheme.cinemaObsidian.ignoresSafeArea())
-            .navigationTitle("無聲緊急通道")
+            .navigationTitle("緊急通行")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if isPresentedAsSheet {
@@ -73,7 +73,7 @@ public struct EmergencyPassView: View {
                         HapticAlarmEngine.shared.playHardwareClick()
                         showSettingsSheet = true
                     } label: {
-                        Label("阻力設定", systemImage: "slider.horizontal.3")
+                        Label("設定", systemImage: "slider.horizontal.3")
                             .font(IsleTheme.body(12, weight: .semibold))
                             .foregroundStyle(IsleTheme.kodakGold)
                     }
@@ -164,11 +164,11 @@ public struct EmergencyPassView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("SILENT CHANNEL · 全程無聲")
+                    Text("全程不會發出聲音")
                         .font(IsleTheme.eyebrow(10, weight: .bold))
                         .foregroundStyle(IsleTheme.patinaGreen)
                         .tracking(1.2)
-                    Text("申請與冷靜倒數期間絕不發出任何警報音，確保公眾場合真正急用時不尷尬。")
+                    Text("在教室或辦公室也可以放心申請。")
                         .font(IsleTheme.body(12))
                         .foregroundStyle(IsleTheme.silverHalideSecondary)
                 }
@@ -176,22 +176,37 @@ public struct EmergencyPassView: View {
         }
     }
 
+    private var quickPassApps: [(app: MonitoredApp, remaining: Int)] {
+        store.state.monitoredApps.filter(\.isEnabled).compactMap { app in
+            guard case .available(let left) = PurposeGate.quickPassStatus(for: app, in: store.state, at: now) else { return nil }
+            return (app, left)
+        }
+    }
+
+    private var quickPassUnavailableNote: String {
+        let statuses = store.state.monitoredApps.map { PurposeGate.quickPassStatus(for: $0, in: store.state, at: now) }
+        return statuses.contains(.justBreached)
+            ? "剛剛才被攔下，5 分鐘內不能用快速通行。真的急，用下面的一般申請。"
+            : "今天的快速通行用完了。真的急，用下面的一般申請。"
+    }
+
     private var instantShortPassCard: some View {
         let minutes = max(1, min(3, store.state.emergencyConfig.instantPassDurationMinutes))
+        let options = quickPassApps
         return CelluloidCard(borderColor: IsleTheme.patinaGreen.opacity(0.5)) {
             VStack(alignment: .leading, spacing: 12) {
                 EditorialSectionHeader(
-                    "INSTANT",
-                    title: "極速短時通行（免等待秒開）",
-                    trailing: "限時 \(minutes) 分鐘"
+                    "QUICK",
+                    title: "快速通行 \(minutes) 分鐘",
+                    trailing: options.first.map { "今天剩 \($0.remaining) 次" }
                 )
-                Text("真的在 5 秒內急需使用？點一下目標 App 立即無聲放行，時間一到自動恢復封鎖，完全不夠坐著耍廢。")
+                Text(options.isEmpty ? quickPassUnavailableNote : "收驗證碼、結帳、回一句話。不用等，點了就開。")
                     .font(IsleTheme.body(12))
                     .foregroundStyle(IsleTheme.silverHalideSecondary)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
-                        ForEach(store.state.monitoredApps) { app in
+                        ForEach(options.map(\.app)) { app in
                             Button {
                                 triggerInstantShortPass(for: app)
                             } label: {
@@ -224,10 +239,10 @@ public struct EmergencyPassView: View {
                             .font(.title3)
                             .foregroundStyle(IsleTheme.kodakGold)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("ACTIVE BREACH ESCALATION · 嚴格審核模式")
+                            Text("剛剛才被攔下")
                                 .font(IsleTheme.eyebrow(10, weight: .bold))
                                 .foregroundStyle(IsleTheme.kodakGold)
-                            Text("由攔截畫面轉入：已停用極速秒開，須強制冷靜至少 30 秒、填寫具體理由並記錄於誠實帳本。")
+                            Text("所以要至少等 30 秒，並寫下理由。")
                                 .font(IsleTheme.body(12))
                                 .foregroundStyle(IsleTheme.silverHalideSecondary)
                         }
@@ -237,7 +252,7 @@ public struct EmergencyPassView: View {
                 instantShortPassCard
             }
 
-            let usedToday = RuleEngine.todayEmergencyCount(in: store.state, at: now)
+            let usedToday = RuleEngine.todayQuotaUsage(in: store.state, at: now)
             let quota = store.state.emergencyConfig.dailyFreeQuota
             let overQuota = RuleEngine.isOverDailyQuota(in: store.state, at: now)
 
@@ -245,7 +260,7 @@ public struct EmergencyPassView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     EditorialSectionHeader(
                         "QUOTA",
-                        title: "今日誠實額度與摩擦等級",
+                        title: "今天的申請次數",
                         trailing: store.state.emergencyConfig.frictionMode.displayName
                     )
                     HStack(spacing: 12) {
@@ -259,7 +274,7 @@ public struct EmergencyPassView: View {
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 2) {
-                            Text("本次冷靜等待")
+                            Text("這次要等")
                                 .font(IsleTheme.body(11))
                                 .foregroundStyle(IsleTheme.silverHalideSecondary)
                             Text("\(effectiveCooldown) 秒")
@@ -268,7 +283,7 @@ public struct EmergencyPassView: View {
                         }
                     }
                     if overQuota && store.state.emergencyConfig.escalateCooldownWhenOverQuota {
-                        Text("已達今日免費額度上限，冷靜時間已自動加倍並將標記於每週誠實帳本。")
+                        Text("今天的額度用完了，等待時間會加倍。")
                             .font(IsleTheme.body(12))
                             .foregroundStyle(IsleTheme.kodakGold)
                     }
@@ -277,7 +292,7 @@ public struct EmergencyPassView: View {
 
             CelluloidCard {
                 VStack(alignment: .leading, spacing: 12) {
-                    EditorialSectionHeader("TARGET", title: "1. 選擇急需開啟的 APP")
+                    EditorialSectionHeader("TARGET", title: "1. 要開哪個 App")
 
                     if store.state.monitoredApps.isEmpty {
                         Text("目前沒有受控 App。")
@@ -316,7 +331,7 @@ public struct EmergencyPassView: View {
                         }
                     }
 
-                    EditorialSectionHeader("DURATION", title: "2. 選擇通行時效（逾期自動恢復封鎖）")
+                    EditorialSectionHeader("DURATION", title: "2. 需要多久")
                         .padding(.top, 4)
 
                     HStack(spacing: 10) {
@@ -338,7 +353,7 @@ public struct EmergencyPassView: View {
                         }
                     }
 
-                    EditorialSectionHeader("REASON", title: "3. 聲明具體理由（將寫入誠實帳本）")
+                    EditorialSectionHeader("REASON", title: "3. 為什麼現在需要")
                         .padding(.top, 4)
 
                     VStack(spacing: 8) {
@@ -376,7 +391,7 @@ public struct EmergencyPassView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "timer")
-                    Text("開始無聲冷靜倒數（\(effectiveCooldown) 秒）")
+                    Text("開始等待（\(effectiveCooldown) 秒）")
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -389,12 +404,12 @@ public struct EmergencyPassView: View {
         let progress = total > 0 ? Double(total - remaining) / Double(total) : 1.0
         return CelluloidCard(borderColor: IsleTheme.patinaGreen.opacity(0.5)) {
             VStack(spacing: 20) {
-                EditorialSectionHeader("COOLDOWN", title: "無聲冷靜期進行中", trailing: "ZERO AUDIO")
+                EditorialSectionHeader("COOLDOWN", title: "先等一下")
 
                 VernierDialView(
                     progress: progress,
                     centerValue: "\(remaining)s",
-                    centerCaption: "HOLD YOUR IMPULSE",
+                    centerCaption: "深呼吸",
                     accentColor: IsleTheme.patinaGreen,
                     size: 196
                 )
@@ -404,7 +419,7 @@ public struct EmergencyPassView: View {
                         .font(IsleTheme.editorialSerif(17, weight: .bold))
                         .foregroundStyle(IsleTheme.ivoryInk)
                         .multilineTextAlignment(.center)
-                    Text("聲明理由：\(resolvedReason)")
+                    Text("理由：\(resolvedReason)")
                         .font(IsleTheme.body(12))
                         .foregroundStyle(IsleTheme.silverHalideSecondary)
                 }
@@ -429,7 +444,7 @@ public struct EmergencyPassView: View {
 
         return CelluloidCard(borderColor: IsleTheme.patinaGreen.opacity(0.55)) {
             VStack(alignment: .leading, spacing: 18) {
-                EditorialSectionHeader("VERIFY", title: "意圖確認門檻", trailing: cfg.frictionMode.displayName)
+                EditorialSectionHeader("VERIFY", title: "最後確認", trailing: cfg.frictionMode.displayName)
 
                 if cfg.frictionMode.requiresPhrase {
                     VStack(alignment: .leading, spacing: 8) {
@@ -452,7 +467,7 @@ public struct EmergencyPassView: View {
 
                 if cfg.frictionMode.requiresHold {
                     VStack(spacing: 12) {
-                        Text("長按下方按鈕 \(cfg.holdDurationSeconds) 秒不放以核發通行證")
+                        Text("按住下面的按鈕 \(cfg.holdDurationSeconds) 秒")
                             .font(IsleTheme.body(13))
                             .foregroundStyle(IsleTheme.silverHalideSecondary)
 
@@ -470,7 +485,7 @@ public struct EmergencyPassView: View {
 
                             HStack(spacing: 8) {
                                 Image(systemName: isHolding ? "hand.tap.fill" : "hand.tap")
-                                Text(phraseMatches ? (isHolding ? "保持按住..." : "長按核發 \(selectedDurationMinutes) 分鐘通行證") : "請先完成上方承諾句輸入")
+                                Text(phraseMatches ? (isHolding ? "保持按住..." : "按住，開放 \(selectedDurationMinutes) 分鐘") : "請先完成上方承諾句輸入")
                                     .font(IsleTheme.body(13, weight: .semibold))
                             }
                             .foregroundStyle(phraseMatches ? IsleTheme.ivoryInk : IsleTheme.silverHalideSecondary)
@@ -500,7 +515,7 @@ public struct EmergencyPassView: View {
                     Button {
                         issuePassNow()
                     } label: {
-                        Text("核發 \(selectedDurationMinutes) 分鐘無聲通行證")
+                        Text("開放 \(selectedDurationMinutes) 分鐘")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(CinemaActionButtonStyle(fill: IsleTheme.patinaGreen, foreground: IsleTheme.cinemaObsidian))
@@ -522,13 +537,13 @@ public struct EmergencyPassView: View {
         let activePass = store.state.activePasses.first { $0.id == passID && $0.isActive(at: now) }
         return CelluloidCard(borderColor: IsleTheme.patinaGreen.opacity(0.55)) {
             VStack(spacing: 16) {
-                EditorialSectionHeader("ISSUED", title: "無聲通行證已核發")
+                EditorialSectionHeader("ISSUED", title: "可以用了")
 
                 if let pass = activePass {
                     VernierDialView(
                         progress: Double(pass.remainingSeconds(at: now)) / Double(max(1, selectedDurationMinutes * 60)),
                         centerValue: formatMMSS(pass.remainingSeconds(at: now)),
-                        centerCaption: "PASS ACTIVE",
+                        centerCaption: "剩餘時間",
                         accentColor: IsleTheme.patinaGreen,
                         size: 170
                     )
@@ -561,7 +576,7 @@ public struct EmergencyPassView: View {
                         .buttonStyle(CinemaActionButtonStyle(fill: IsleTheme.patinaGreen, foreground: IsleTheme.cinemaObsidian))
                     }
 
-                    Button("我已處理完畢，提前結束通行證") {
+                    Button("處理好了，提早結束") {
                         store.revokeEmergencyPass(id: pass.id)
                         PassEnforcementService.shared.disarm(forAppID: pass.appID)
                         NotificationService.shared.cancelEmergencyPassNotifications(for: pass.appID)
@@ -570,7 +585,7 @@ public struct EmergencyPassView: View {
                     .font(IsleTheme.body(12, weight: .semibold))
                     .foregroundStyle(IsleTheme.kodakGold)
                 } else {
-                    Text("此通行證已到期，防線已自動重新啟動。")
+                    Text("時間到了，已經重新封鎖。")
                         .font(IsleTheme.body(13))
                         .foregroundStyle(IsleTheme.silverHalideSecondary)
                     Button("返回") {
@@ -640,6 +655,7 @@ public struct EmergencyPassView: View {
         let minutes = max(1, min(3, store.state.emergencyConfig.instantPassDurationMinutes))
         selectedAppID = app.id
         selectedDurationMinutes = minutes
+        guard case .available = PurposeGate.quickPassStatus(for: app, in: store.state) else { return }
         let pass = store.issueInstantShortPass(for: app)
         NotificationService.shared.scheduleEmergencyPassExpiryNotifications(for: pass, strictMode: false)
         stage = .passIssued(pass.id)
@@ -669,12 +685,12 @@ public struct EmergencyPassView: View {
     private func passStatusDescription(for pass: EmergencyPass) -> String {
         if store.state.emergencyConfig.strictPassExpiryAlarm {
             if store.hasVerifiedAppCloseAutomation {
-                return "嚴格到期守衛待命中：僅在實際開啟 \(pass.appName) 且未退出時於到期響鈴；提早關閉或離開即自動解除，不誤響。"
+                return "時間到時如果還在 \(pass.appName) 裡，警報會響；提早離開就不會。"
             } else {
-                return "\(pass.appName) 目前不會跳出警報。由於尚未偵測到「App 已關閉」捷徑自動化，時間結束後僅靜默恢復封鎖，避免在未使用時誤響。"
+                return "時間到會用通知提醒你。想讓警報直接響，請到自動攔截設定加上「關閉 App」那一條。"
             }
         }
-        return "\(pass.appName) 目前不會跳出警報。時間結束後將立即恢復封鎖。"
+        return "時間到會用通知提醒你，並重新封鎖 \(pass.appName)。"
     }
 
     private func formatMMSS(_ seconds: Int) -> String {

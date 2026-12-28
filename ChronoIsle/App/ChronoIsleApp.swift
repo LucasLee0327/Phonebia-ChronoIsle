@@ -29,6 +29,9 @@ public struct ChronoIsleApp: App {
                 .fullScreenCover(isPresented: $router.presentYearInReview) {
                     IsleYearInReviewView()
                 }
+                .fullScreenCover(item: $router.purposeGateApp) { app in
+                    PurposeGateView(app: app)
+                }
                 .sheet(isPresented: $router.presentPostcardShare) {
                     IslePostcardShareView()
                 }
@@ -54,13 +57,14 @@ public struct ChronoIsleApp: App {
                     case .background:
                         PassEnforcementService.shared.markPhonebiaEnteredBackground()
                         coordinator.handleSceneDidEnterBackground()
+                        router.purposeGateApp = nil
                         syncNightlyIslandReminder()
                     default:
                         break
                     }
                 }
                 .onAppear {
-                    presentWizardOnFirstLaunch()
+                    welcomeOnFirstLaunch()
                     applyCIPreviewScreenIfRequested()
                     consumePendingWidgetControlCommandIfPresent()
                 }
@@ -78,14 +82,14 @@ public struct ChronoIsleApp: App {
         }
     }
 
-    /// 沒設定捷徑，警報就永遠不會響；第一次開 App 主動帶使用者走一遍，只出現一次。
+    /// 第一次打開先送一份禮物，不擋一張設定說明在前面；設定步驟留在首頁的「開始三步」。
     @MainActor
-    private func presentWizardOnFirstLaunch() {
-        guard !ProcessInfo.processInfo.arguments.contains("--preview-screen"),
-              !store.state.hasCompletedOnboarding else { return }
-        let needsSetup = !store.hasAnyShortcutSetup
-        store.completeOnboarding()
-        if needsSetup { router.presentOnboardingWizard = true }
+    private func welcomeOnFirstLaunch() {
+        guard !ProcessInfo.processInfo.arguments.contains("--preview-screen") else { return }
+        if store.grantStarterGiftIfNeeded() {
+            store.statusBannerMessage = "歡迎登島！島上有一份見面禮，點它拆開看看。"
+        }
+        if !store.state.hasCompletedOnboarding { store.completeOnboarding() }
     }
 
     @MainActor
@@ -143,6 +147,8 @@ public struct ChronoIsleApp: App {
         case "yearreview":
             store.loadShowcaseIslandIfEmptyForCIScreenshot()
             router.presentYearInReview = true
+        case "purpose":
+            router.purposeGateApp = store.state.monitoredApps.last
         case "breach":
             store.loadShowcaseIslandIfEmptyForCIScreenshot()
             coordinator.triggerTestIsleBreach(level: 3)

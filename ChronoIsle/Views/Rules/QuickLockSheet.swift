@@ -14,8 +14,8 @@ public struct QuickLockSheet: View {
             VStack(spacing: 20) {
                 CelluloidCard {
                     VStack(alignment: .leading, spacing: 10) {
-                        EditorialSectionHeader("QUICK LOCK", title: "立即強制戒嚴")
-                        Text("啟動後，所有受控 App 將立刻進入最高警戒狀態，直到時間結束為止。")
+                        EditorialSectionHeader("QUICK LOCK", title: "現在就鎖")
+                        Text("所有受控 App 立刻鎖住。60 秒內可以反悔，之後要等時間到。")
                             .font(.subheadline)
                             .foregroundStyle(IsleTheme.silverHalideSecondary)
                     }

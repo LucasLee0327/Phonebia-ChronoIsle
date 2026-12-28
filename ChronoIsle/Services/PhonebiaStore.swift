@@ -53,6 +53,14 @@ public final class PhonebiaStore {
         return .healthy
     }
 
+    /// 規則保護擋下修改時的說明，由畫面上的提示框顯示。
+    public var guardNotice: String?
+
+    private func refuseLoosening() -> Bool {
+        guardNotice = "現在正在封鎖中（或今天的放鬆額度已用完），規則只能改嚴、不能改鬆。真的需要用，請走緊急通行；想調整規則，等開放時段再改。"
+        return false
+    }
+
     private let fileURL: URL
 
     public init(fileURL: URL? = nil) {
@@ -264,16 +272,31 @@ public final class PhonebiaStore {
         save()
     }
 
-    public func updateMonitoredApp(_ app: MonitoredApp) {
-        guard let idx = state.monitoredApps.firstIndex(where: { $0.id == app.id }) else { return }
-        state.monitoredApps[idx] = app
-        save()
+    /// 這個 App 正被封鎖、而且開著規則保護：不能把它關掉、刪掉或改鬆。
+    private func isAppGuarded(id: UUID, at now: Date) -> Bool {
+        state.protectRulesWhileBlocked && PurposeGate.isUnderRestriction(appID: id, in: state, at: now)
     }
 
-    public func toggleAppEnabled(id: UUID) {
-        guard let idx = state.monitoredApps.firstIndex(where: { $0.id == id }) else { return }
+    @discardableResult
+    public func updateMonitoredApp(_ app: MonitoredApp, now: Date = Date()) -> Bool {
+        guard let idx = state.monitoredApps.firstIndex(where: { $0.id == app.id }) else { return false }
+        let old = state.monitoredApps[idx]
+        let loosens = (old.isEnabled && !app.isEnabled)
+            || (old.strictness == .strict && app.strictness == .standard)
+            || (old.role == .distracting && app.role == .essential)
+        guard !(loosens && isAppGuarded(id: app.id, at: now)) else { return refuseLoosening() }
+        state.monitoredApps[idx] = app
+        save()
+        return true
+    }
+
+    @discardableResult
+    public func toggleAppEnabled(id: UUID, now: Date = Date()) -> Bool {
+        guard let idx = state.monitoredApps.firstIndex(where: { $0.id == id }) else { return false }
+        guard !(state.monitoredApps[idx].isEnabled && isAppGuarded(id: id, at: now)) else { return refuseLoosening() }
         state.monitoredApps[idx].isEnabled.toggle()
         save()
+        return true
     }
 
     public func markShortcutConfigured(id: UUID, configured: Bool) {
@@ -282,13 +305,16 @@ public final class PhonebiaStore {
         save()
     }
 
-    public func deleteMonitoredApp(id: UUID) {
+    @discardableResult
+    public func deleteMonitoredApp(id: UUID, now: Date = Date()) -> Bool {
+        guard !isAppGuarded(id: id, at: now) else { return refuseLoosening() }
         state.monitoredApps.removeAll { $0.id == id }
         state.activePasses.removeAll { $0.appID == id }
         for idx in state.schedules.indices {
             state.schedules[idx].assignedAppIDs.remove(id)
         }
         save()
+        return true
     }
 
     public func findApp(id: UUID?) -> MonitoredApp? {
@@ -448,11 +474,16 @@ public final class PhonebiaStore {
         save()
     }
 
+    /// 排程正在執行時不能臨時改鬆；想改就趁它沒在跑的時候。
+    private func isScheduleGuarded(_ rule: ScheduleRule, at now: Date) -> Bool {
+        state.protectRulesWhileBlocked && rule.isActive(at: now)
+    }
+
     @discardableResult
     public func updateSchedule(_ rule: ScheduleRule, now: Date = Date()) -> Bool {
         guard let idx = state.schedules.firstIndex(where: { $0.id == rule.id }) else { return false }
         let existing = state.schedules[idx]
-        if existing.isLockedIn(at: now) {
+        if existing.isLockedIn(at: now) || isScheduleGuarded(existing, at: now) {
             // 鎖定期間只能加嚴：不可停用、提早解鎖、縮短時段、減少星期或移除套用對象
             guard rule.isAtLeastAsStrict(as: existing) else { return false }
         }
@@ -464,7 +495,8 @@ public final class PhonebiaStore {
     @discardableResult
     public func toggleSchedule(id: UUID, now: Date = Date()) -> Bool {
         guard let idx = state.schedules.firstIndex(where: { $0.id == id }) else { return false }
-        if state.schedules[idx].isLockedIn(at: now) && state.schedules[idx].isEnabled {
+        let rule = state.schedules[idx]
+        if rule.isEnabled && (rule.isLockedIn(at: now) || isScheduleGuarded(rule, at: now)) {
             return false
         }
         state.schedules[idx].isEnabled.toggle()
@@ -488,7 +520,7 @@ public final class PhonebiaStore {
     @discardableResult
     public func deleteSchedule(id: UUID, now: Date = Date()) -> Bool {
         guard let existing = state.schedules.first(where: { $0.id == id }) else { return false }
-        guard !existing.isLockedIn(at: now) else { return false }
+        guard !existing.isLockedIn(at: now), !isScheduleGuarded(existing, at: now) else { return false }
         state.schedules.removeAll { $0.id == id }
         save()
         return true
@@ -512,17 +544,30 @@ public final class PhonebiaStore {
         // 既有的全 App 鎖定若比較晚結束就保留，避免「再鎖一次短的」反而提早解鎖
         if let current = state.quickLock, current.appliesToAllApps, current.endsAt > session.endsAt { return }
         state.quickLock = session
+        // 決定要鎖了，先前「放鬆滑一下」剩下的時間就作廢
+        state.activePasses.removeAll()
         save()
     }
 
-    public func clearQuickLock() {
+    /// 剛按下的 60 秒內可以反悔；之後就得等時間到，否則「鎖」只是一個隨時能關的開關。
+    public func canClearQuickLock(at now: Date = Date()) -> Bool {
+        guard state.protectRulesWhileBlocked, let lock = state.quickLock, lock.endsAt > now else { return true }
+        return abs(now.timeIntervalSince(lock.startedAt)) <= 60
+    }
+
+    @discardableResult
+    public func clearQuickLock(now: Date = Date()) -> Bool {
+        guard canClearQuickLock(at: now) else { return false }
         state.quickLock = nil
         save()
+        return true
     }
 
     // MARK: - Emergency Config & Passes
 
-    public func updateEmergencyConfig(_ config: EmergencyConfig) {
+    @discardableResult
+    public func updateEmergencyConfig(_ config: EmergencyConfig, now: Date = Date()) -> Bool {
+        if isLooseningBlocked(at: now), !config.isAtLeastAsStrict(as: state.emergencyConfig) { return refuseLoosening() }
         var sanitized = config
         // 承諾句留空會讓「手動宣誓」形同虛設，改回預設句。
         if sanitized.commitmentPhrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -533,6 +578,106 @@ public final class PhonebiaStore {
         if !config.strictPassExpiryAlarm {
             PassEnforcementService.shared.disarm(deactivateAudio: true)
         }
+        return true
+    }
+
+    // MARK: - 開放時段目的與規則保護
+
+    /// 現在是不是「不准改鬆」的時刻：有 App 正被封鎖，或今天的放鬆額度已經用完。
+    public func isLooseningBlocked(at now: Date = Date()) -> Bool {
+        guard state.protectRulesWhileBlocked else { return false }
+        if PurposeGate.isAnyAppUnderRestriction(in: state, at: now) { return true }
+        return state.openHours.asksPurpose
+            && state.openHours.dailyLeisureMinutes > 0
+            && PurposeGate.remainingLeisureMinutes(in: state, at: now) == 0
+    }
+
+    @discardableResult
+    public func updateOpenHours(_ config: OpenHoursConfig, now: Date = Date()) -> Bool {
+        if isLooseningBlocked(at: now), !config.isAtLeastAsStrict(as: state.openHours) { return refuseLoosening() }
+        state.openHours = config
+        save()
+        return true
+    }
+
+    @discardableResult
+    public func setProtectRulesWhileBlocked(_ enabled: Bool, now: Date = Date()) -> Bool {
+        if !enabled, isLooseningBlocked(at: now) { return refuseLoosening() }
+        state.protectRulesWhileBlocked = enabled
+        save()
+        return true
+    }
+
+    @discardableResult
+    public func applyStrength(_ strength: DefenseStrength, now: Date = Date()) -> Bool {
+        var next = state
+        strength.apply(to: &next)
+        if isLooseningBlocked(at: now) {
+            guard next.emergencyConfig.isAtLeastAsStrict(as: state.emergencyConfig),
+                  next.openHours.isAtLeastAsStrict(as: state.openHours) else { return refuseLoosening() }
+        }
+        state = next
+        save()
+        return true
+    }
+
+    /// 依目的發一段有時限的使用時間。不算緊急通行，也不寫進緊急紀錄。
+    @discardableResult
+    public func grantPurpose(_ purpose: AccessPurpose, for app: MonitoredApp, now: Date = Date()) -> EmergencyPass? {
+        pruneExpiredSessions(now: now, saveIfChanged: false)
+        guard purpose != .nevermind,
+              !PurposeGate.isUnderRestriction(appID: app.id, in: state, at: now),
+              var minutes = PurposeGate.minutes(for: purpose, in: state, at: now) else { return nil }
+        // 快到封鎖時段時縮短到時段開始為止，不讓它跨進去
+        while minutes > 1, PurposeGate.isUnderRestriction(
+            appID: app.id, in: state, at: now.addingTimeInterval(TimeInterval(minutes * 60 - 1))
+        ) {
+            minutes -= 1
+        }
+        let pass = EmergencyPass(
+            appID: app.id,
+            appName: app.name,
+            reason: purpose.displayName,
+            issuedAt: now,
+            expiresAt: now.addingTimeInterval(TimeInterval(minutes * 60))
+        )
+        state.activePasses.removeAll { $0.appID == app.id }
+        state.activePasses.append(pass)
+        recordPurpose(purpose, app: app, minutes: minutes, at: now)
+        return pass
+    }
+
+    public func recordPurposeDeclined(for app: MonitoredApp, now: Date = Date()) {
+        recordPurpose(.nevermind, app: app, minutes: 0, at: now)
+    }
+
+    private func recordPurpose(_ purpose: AccessPurpose, app: MonitoredApp, minutes: Int, at now: Date) {
+        state.purposeGrants.insert(
+            PurposeGrant(appID: app.id, appName: app.name, purpose: purpose, minutes: minutes, grantedAt: now),
+            at: 0
+        )
+        state.purposeGrants = Array(state.purposeGrants.prefix(1000))
+        save()
+    }
+
+    /// 捷徑有觸發、但沒有傳 App 名稱時，也要記下「自動化是活的」。
+    public func recordNamelessHeartbeat(at date: Date = Date()) {
+        state.universalShortcutConfigured = true
+        state.lastShortcutHeartbeatAt = date
+        save()
+    }
+
+    /// 第一次打開就有一份禮物可拆，先看到這座島好玩在哪，再談設定。
+    @discardableResult
+    public func grantStarterGiftIfNeeded(now: Date = Date()) -> Bool {
+        guard !state.hasReceivedStarterGift else { return false }
+        state.hasReceivedStarterGift = true
+        guard state.isleWorld.buildings.isEmpty else {
+            save()
+            return false
+        }
+        _ = spawnBonusGiftBox(title: "登島見面禮", focusMinutes: 25, at: now)
+        return true
     }
 
     @discardableResult
@@ -925,6 +1070,7 @@ public final class PhonebiaStore {
             priorQuickLock: state.quickLock
         )
         state.activeFocusSession = session
+        state.activePasses.removeAll()
         state.mayorProfile.defaultBuildMinutes = clamped
         let existingLockOutlastsBuild = state.quickLock.map { $0.appliesToAllApps && $0.endsAt >= targetEndAt } ?? false
         if !existingLockOutlastsBuild {
@@ -1239,11 +1385,12 @@ public final class PhonebiaStore {
 
     public func clearAnalyticsHistory() {
         state.breachHistory.removeAll()
-        state.emergencyLogs.removeAll()
+        // 今天的次數與額度要留著，否則「清除紀錄」就成了重置限制的後門
+        state.emergencyLogs.removeAll { !Calendar.current.isDateInToday($0.timestamp) }
+        state.purposeGrants.removeAll { !Calendar.current.isDateInToday($0.grantedAt) }
         state.usageRecords.removeAll()
         state.activeTrackedSession = nil
         state.completedFocusReels.removeAll()
-        state.escalationState = EscalationState()
         save()
     }
 }

@@ -41,8 +41,26 @@ public final class AppRouter {
     public var presentQuickLockSheet: Bool = false
     public var presentYearInReview: Bool = false
     public var presentPostcardShare: Bool = false
+    /// 開放時段打開容易分心的 App 時，先問要做什麼。
+    public var purposeGateApp: MonitoredApp?
 
     private init() {}
+
+    /// 警報或目的畫面要蓋上來時，先收掉已打開的頁面；iOS 不會在一張頁面後面再疊新的。
+    public func closeSheets() {
+        presentEmergencySheet = false
+        presentOnboardingWizard = false
+        presentQuickLockSheet = false
+        presentYearInReview = false
+        presentPostcardShare = false
+    }
+
+    /// 設定精靈正在測試捷徑時不打斷，讓使用者切回來就看到測試結果。
+    public func askPurpose(for app: MonitoredApp) {
+        guard !presentOnboardingWizard else { return }
+        closeSheets()
+        purposeGateApp = app
+    }
 
     public func routeToSilentEmergencyPass(forAppID appID: UUID?) {
         AlarmCoordinator.shared.dismissActiveBreach(outcome: .escalatedToEmergency)

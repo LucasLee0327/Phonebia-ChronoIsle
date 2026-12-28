@@ -33,6 +33,7 @@ public struct MonitoredApp: Identifiable, Codable, Hashable, Sendable {
     public var shortcutConfigured: Bool
     public var lastInterceptedAt: Date?
     public var createdAt: Date
+    public var role: AppRole
 
     public init(
         id: UUID = UUID(),
@@ -44,7 +45,8 @@ public struct MonitoredApp: Identifiable, Codable, Hashable, Sendable {
         strictness: StrictnessLevel = .standard,
         shortcutConfigured: Bool = false,
         lastInterceptedAt: Date? = nil,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        role: AppRole? = nil
     ) {
         self.id = id
         self.name = name
@@ -56,6 +58,7 @@ public struct MonitoredApp: Identifiable, Codable, Hashable, Sendable {
         self.shortcutConfigured = shortcutConfigured
         self.lastInterceptedAt = lastInterceptedAt
         self.createdAt = createdAt
+        self.role = role ?? AppRole.inferred(fromName: name)
     }
 
     public init(from decoder: Decoder) throws {
@@ -70,6 +73,7 @@ public struct MonitoredApp: Identifiable, Codable, Hashable, Sendable {
         self.shortcutConfigured = try container.decodeIfPresent(Bool.self, forKey: .shortcutConfigured) ?? false
         self.lastInterceptedAt = try container.decodeIfPresent(Date.self, forKey: .lastInterceptedAt)
         self.createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.role = try container.decodeIfPresent(AppRole.self, forKey: .role) ?? AppRole.inferred(fromName: name)
     }
 
     private static let websiteNamePrefix = "網站："
@@ -84,7 +88,8 @@ public struct MonitoredApp: Identifiable, Codable, Hashable, Sendable {
             name: websiteNamePrefix + domain,
             urlScheme: "https://\(domain)",
             symbolName: "globe",
-            accentHex: "#DC2626"
+            accentHex: "#DC2626",
+            role: .essential
         )
     }
 

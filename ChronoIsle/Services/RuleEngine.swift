@@ -117,13 +117,24 @@ public enum RuleEngine {
         state.emergencyLogs.filter { calendar.isDate($0.timestamp, inSameDayAs: date) }.count
     }
 
+    /// 占用一般申請額度的次數。快速通行另有自己的每日上限，不重複計算。
+    public static func todayQuotaUsage(
+        in state: PhonebiaState,
+        at date: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Int {
+        state.emergencyLogs.filter {
+            !$0.isInstantShortPass && calendar.isDate($0.timestamp, inSameDayAs: date)
+        }.count
+    }
+
     public static func isOverDailyQuota(
         in state: PhonebiaState,
         at date: Date = Date(),
         calendar: Calendar = .current
     ) -> Bool {
         guard state.emergencyConfig.dailyQuotaEnabled else { return false }
-        return todayEmergencyCount(in: state, at: date, calendar: calendar) >= state.emergencyConfig.dailyFreeQuota
+        return todayQuotaUsage(in: state, at: date, calendar: calendar) >= state.emergencyConfig.dailyFreeQuota
     }
 
     public static func effectiveCooldownSeconds(
@@ -140,7 +151,7 @@ public enum RuleEngine {
         let computed: Int
         if state.emergencyConfig.dailyQuotaEnabled,
            state.emergencyConfig.escalateCooldownWhenOverQuota {
-            let usedToday = todayEmergencyCount(in: state, at: date, calendar: calendar)
+            let usedToday = todayQuotaUsage(in: state, at: date, calendar: calendar)
             let overage = max(0, usedToday - state.emergencyConfig.dailyFreeQuota)
             if overage > 0 || usedToday >= state.emergencyConfig.dailyFreeQuota {
                 // When quota is exhausted (usedToday == dailyFreeQuota), next request incurs penalty;

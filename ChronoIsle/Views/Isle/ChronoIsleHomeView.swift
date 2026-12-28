@@ -48,7 +48,9 @@ public struct ChronoIsleHomeView: View {
                                 withAnimation { dismissToast(toast) }
                             }
                     }
+                    StarterStepsCard()
                     buildTimerCard
+                    SocialAccessCard(now: now)
                     todayMetricsStrip
                 }
                 .padding(.horizontal, 16)
@@ -62,21 +64,21 @@ public struct ChronoIsleHomeView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Menu {
-                        Button("開啟會議靜音 · 1 小時") {
+                        Button("上課／開會不出聲 · 1 小時") {
                             HapticAlarmEngine.shared.playHardwareClick()
                             store.setMeetingSilentMode(minutes: 60, now: now)
                         }
-                        Button("開啟會議靜音 · 2 小時") {
+                        Button("上課／開會不出聲 · 2 小時") {
                             HapticAlarmEngine.shared.playHardwareClick()
                             store.setMeetingSilentMode(minutes: 120, now: now)
                         }
-                        Button("開啟會議靜音 · 4 小時") {
+                        Button("上課／開會不出聲 · 4 小時") {
                             HapticAlarmEngine.shared.playHardwareClick()
                             store.setMeetingSilentMode(minutes: 240, now: now)
                         }
                         if store.isMeetingSilentActive(at: now) {
                             Divider()
-                            Button("結束會議靜音", role: .destructive) {
+                            Button("恢復可以出聲", role: .destructive) {
                                 store.setMeetingSilentMode(minutes: nil, now: now)
                             }
                         }
@@ -84,6 +86,7 @@ public struct ChronoIsleHomeView: View {
                         Image(systemName: store.isMeetingSilentActive(at: now) ? "speaker.slash.fill" : "speaker.slash")
                             .foregroundStyle(store.isMeetingSilentActive(at: now) ? IsleTheme.islandMint : IsleTheme.foamIvory)
                     }
+                    .accessibilityLabel("上課或開會時不出聲")
 
                     Button {
                         HapticAlarmEngine.shared.playHardwareClick()
@@ -92,6 +95,7 @@ public struct ChronoIsleHomeView: View {
                         Image(systemName: "key")
                             .foregroundStyle(IsleTheme.foamIvory)
                     }
+                    .accessibilityLabel("緊急通行")
 
                     Button {
                         HapticAlarmEngine.shared.playHardwareClick()
@@ -100,6 +104,7 @@ public struct ChronoIsleHomeView: View {
                         Image(systemName: store.hasAnyShortcutSetup ? "bolt.shield" : "bolt.slash")
                             .foregroundStyle(store.hasAnyShortcutSetup ? IsleTheme.foamIvory : IsleTheme.dawnAmber)
                     }
+                    .accessibilityLabel("自動攔截設定")
                 }
             }
             .onAppear {

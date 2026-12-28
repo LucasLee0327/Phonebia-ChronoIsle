@@ -4,6 +4,7 @@ import SwiftUI
 public struct IsleBreachOverlayView: View {
     public let session: ActiveBreachSession
 
+    @Environment(\.openURL) private var openURL
     @State private var store = PhonebiaStore.shared
     @State private var coordinator = AlarmCoordinator.shared
     @State private var router = AppRouter.shared
@@ -248,7 +249,7 @@ public struct IsleBreachOverlayView: View {
 
     private var detonatorCountdownCard: some View {
         VStack(spacing: 6) {
-            Text("引爆倒數（立刻退回主畫面免罰）")
+            Text(session.escalationLevel >= 3 ? "現在退回主畫面，建築就不會被踩爛" : "現在退回主畫面，警報就不會響")
                 .font(IsleTheme.body(12, weight: .semibold))
                 .foregroundStyle(IsleTheme.cautionYellow)
             Text(String(format: "%.1f s", coordinator.graceRemainingSeconds))
@@ -284,7 +285,7 @@ public struct IsleBreachOverlayView: View {
     }
 
     private var silentModeNotice: some View {
-        Label("已自動切換為耳機／夜間靜音強震動模式", systemImage: "iphone.radiowaves.left.and.right")
+        Label("現在只震動、不出聲", systemImage: "iphone.radiowaves.left.and.right")
             .font(IsleTheme.body(12, weight: .semibold))
             .foregroundStyle(IsleTheme.islandMint)
             .padding(.horizontal, 12)
@@ -308,9 +309,46 @@ public struct IsleBreachOverlayView: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(IsleTheme.cautionYellow.opacity(0.5), lineWidth: 0.9))
     }
 
+    /// 必要工具在封鎖時段的短暫例外：不必長篇申請，但有時間與次數上限。
+    private func replyOnly() {
+        let app = session.app
+        coordinator.dismissActiveBreach(outcome: .escalatedToEmergency)
+        let pass = store.issueInstantShortPass(for: app)
+        NotificationService.shared.scheduleEmergencyPassExpiryNotifications(for: pass, strictMode: false)
+        if let url = app.launchURL { openURL(url) }
+    }
+
     @ViewBuilder
     private var actionButtons: some View {
         VStack(spacing: 10) {
+            if coordinator.isPuttingPhoneDown {
+                Label("聲音已停。鎖上螢幕或回主畫面，這次就算守住。", systemImage: "moon.zzz.fill")
+                    .font(IsleTheme.body(15, weight: .semibold))
+                    .foregroundStyle(IsleTheme.islandMint)
+                    .frame(maxWidth: .infinity)
+                    .padding(14)
+                    .background(IsleTheme.islandMint.opacity(0.16))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            } else if !session.isTestPreview {
+                Button {
+                    HapticAlarmEngine.shared.playSuccessPulse()
+                    coordinator.beginPuttingPhoneDown()
+                } label: {
+                    Label("好，我放下手機", systemImage: "iphone.slash")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(IsleActionButtonStyle(fill: IsleTheme.islandMint, foreground: IsleTheme.deepOceanSlate))
+            }
+
+            if !session.isTestPreview, session.app.role == .essential,
+               case .available(let left) = PurposeGate.quickPassStatus(for: session.app, in: store.state) {
+                Button(action: replyOnly) {
+                    Label("只回重要訊息（\(store.state.emergencyConfig.instantPassDurationMinutes) 分鐘，今天剩 \(left) 次）", systemImage: "bubble.left.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(IsleSecondaryButtonStyle())
+            }
+
             // Primary impulse redirection button
             let studyTargets = store.state.learningRedirectTargets.filter(\.isEnabled)
             if let firstTarget = studyTargets.first {
@@ -321,10 +359,10 @@ public struct IsleBreachOverlayView: View {
                         fromL3Breach: session.escalationLevel >= 3
                     )
                 } label: {
-                    Label("改去讀書（導流至 \(firstTarget.name) · 雙倍充能）", systemImage: firstTarget.symbolName)
+                    Label("改去 \(firstTarget.name) 讀 3 分鐘", systemImage: firstTarget.symbolName)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(IsleActionButtonStyle(fill: IsleTheme.islandMint, foreground: IsleTheme.deepOceanSlate))
+                .buttonStyle(IsleSecondaryButtonStyle())
             }
 
             if session.escalationLevel >= 4 && store.state.qrKeyConfig.isEnabled {
@@ -398,7 +436,7 @@ public struct IsleBreachOverlayView: View {
                 Button {
                     router.routeToEmergencyPassFromBreach(forAppID: session.app.id)
                 } label: {
-                    Text("確有急事：進入高摩擦審核通道（強制 ≥30 秒）")
+                    Text("真的有急事：申請緊急通行（至少等 30 秒）")
                         .font(IsleTheme.body(12))
                         .foregroundStyle(IsleTheme.mistSecondary)
                         .underline()
