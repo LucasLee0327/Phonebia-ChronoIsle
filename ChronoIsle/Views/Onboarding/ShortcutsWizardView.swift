@@ -1,342 +1,252 @@
-import Combine
 import SwiftUI
 
+/// 做好的捷徑可以用 iCloud 連結分享，別人點一下就能加入，不用自己拼動作。
+/// 自動化本身 Apple 不開放分享，仍須在每支 iPhone 上手動建立一次。
+public enum IsleShortcutLinks {
+    /// 填入「Isle 守門」捷徑的 iCloud 連結後，設定精靈會自動改走只要三步的版本。
+    public static let gate: URL? = nil
+}
+
 public struct ShortcutsWizardView: View {
-    private enum AutomationStep: Int, CaseIterable, Identifiable {
-        case trigger = 1
-        case currentApp = 2
-        case checkAccess = 3
-        case triggerAlarm = 4
-
-        var id: Int { rawValue }
-
-        var code: String { "0\(rawValue)" }
-
-        var shortLabel: String {
-            switch self {
-            case .trigger: return "觸發"
-            case .currentApp: return "取得 App"
-            case .checkAccess: return "檢查規則"
-            case .triggerAlarm: return "攔截警報"
-            }
-        }
-
-        var detailText: String {
-            switch self {
-            case .trigger:
-                return "點右上「新增自動化」→ 選「App」→ 一次勾選所有想管的 App（如 Instagram、Facebook、Threads）→ 勾「已開啟」＋「立即執行」→ 下一步。"
-            case .currentApp:
-                return "點「新增空白自動化」→ 加入動作「取得目前的 App」（iOS 18.2+ 內建）。"
-            case .checkAccess:
-                return "加入「檢查 Chrono Isle 是否應攔截 App」→ 將「目前開啟的 App 名稱」設為上一步取得的「目前的 App」。"
-            case .triggerAlarm:
-                return "加入「如果 (If)」：條件設「檢查結果 為 是」→ 裡面放入「啟動 Chrono Isle 警報攔截畫面」（參數皆可留空），「否則」留空即完成！"
-            }
-        }
+    private struct Step: Identifiable {
+        let id: Int
+        let title: String
+        let detail: String
     }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var store = PhonebiaStore.shared
-    @State private var coordinator = AlarmCoordinator.shared
-
-    @State private var activeStepIndex: Int = 0
     @State private var verificationRequestedAt: Date?
     @State private var verificationSucceeded: Bool = false
-    @State private var showStrictExpiryDetails: Bool = false
-
-    private let flowTimer = Timer.publish(every: 2.2, on: .main, in: .common).autoconnect()
+    @State private var verificationFailed: Bool = false
+    @State private var showCloseAutomation: Bool = false
+    @State private var showOptions: Bool = false
 
     public init() {}
+
+    private var steps: [Step] {
+        let trigger = "點「新增個人自動化」→「App」→ 勾選會讓你停不下來的 App（可以一次選很多個）→ 選「已開啟」和「立即執行」→ 下一步。"
+        if IsleShortcutLinks.gate != nil {
+            return [
+                Step(id: 1, title: "加入做好的捷徑", detail: "點下面的按鈕，再點「加入捷徑」。"),
+                Step(id: 2, title: "選哪些 App 要攔", detail: trigger),
+                Step(id: 3, title: "選「Isle 守門」", detail: "在清單裡點剛剛加入的「Isle 守門」，完成。")
+            ]
+        }
+        return [
+            Step(id: 1, title: "選哪些 App 要攔", detail: trigger),
+            Step(id: 2, title: "取得目前的 App", detail: "點「新增空白自動化」，搜尋並加入「取得目前的 App」。"),
+            Step(id: 3, title: "檢查要不要攔", detail: "搜尋「Chrono Isle」，加入「檢查 Chrono Isle 是否應攔截 App」，把「目前開啟的 App 名稱」填成上一步的「目前的 App」。"),
+            Step(id: 4, title: "要攔就跳出來", detail: "加入「如果」，條件用上一步的結果「為 是」；在「如果」裡面放「啟動 Chrono Isle 警報攔截畫面」，其他都留空。")
+        ]
+    }
 
     public var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    connectionStatusSection
+                    introSection
+                    stepsSection
                     EditorialRule()
-                    interactiveFlowVisualizerSection
+                    verificationSection
                     EditorialRule()
-                    liveHeartbeatVerificationSection
-                    EditorialRule()
-                    autoSyncOptionsSection
+                    closeAutomationSection
+                    optionsSection
                     EditorialRule()
                     safariExtensionSection
-                    EditorialRule()
-                    strictExpiryDisclosureSection
 
                     Button {
-                        HapticAlarmEngine.shared.playSuccessPulse()
-                        store.setUniversalShortcutConfigured(true)
                         store.completeOnboarding()
                         dismiss()
                     } label: {
-                        Text("我已完成通用捷徑設定，開始使用")
+                        Text(isWorking ? "完成" : "之後再設定")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(CinemaActionButtonStyle())
-                    .padding(.top, 4)
+                    .buttonStyle(CinemaActionButtonStyle(
+                        fill: isWorking ? IsleTheme.kodakGold : IsleTheme.celluloidSurface,
+                        foreground: isWorking ? IsleTheme.cinemaObsidian : IsleTheme.ivoryInk
+                    ))
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
             }
             .cinemaScrollEdgeSafe()
             .background(IsleTheme.cinemaObsidian.ignoresSafeArea())
-            .navigationTitle("捷徑自動化精靈 2.0")
+            .navigationTitle("自動攔截設定")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("關閉") { dismiss() }
                         .foregroundStyle(IsleTheme.ivoryInk)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("新增自動化") {
-                        openShortcutsAutomationCreator()
-                    }
-                    .font(IsleTheme.body(14, weight: .semibold))
-                    .foregroundStyle(IsleTheme.kodakGold)
-                }
-            }
-            .onReceive(flowTimer) { _ in
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 0.28)) {
-                    activeStepIndex = (activeStepIndex + 1) % AutomationStep.allCases.count
-                }
             }
             .onChange(of: scenePhase) { _, newPhase in
-                guard newPhase == .active, let requested = verificationRequestedAt else { return }
-                store.reloadFromDisk()
-                if let heartbeat = store.state.lastShortcutHeartbeatAt, heartbeat >= requested {
-                    verificationSucceeded = true
-                    HapticAlarmEngine.shared.playSuccessPulse()
-                }
+                guard newPhase == .active, verificationRequestedAt != nil else { return }
+                finishVerification()
             }
         }
     }
 
-    // MARK: - Status & Heartbeat Overview
+    /// 只有真的收到過捷徑訊號才算設定完成，不靠使用者自己勾選。
+    private var isWorking: Bool { store.state.lastShortcutHeartbeatAt != nil }
 
-    private var connectionStatusSection: some View {
-        let isReady = store.hasAnyShortcutSetup
-        let health = store.shortcutHealthStatus()
+    // MARK: - 說明
 
-        return VStack(alignment: .leading, spacing: 10) {
-            EditorialSectionHeader(
-                "ONE-TIME SETUP",
-                title: isReady ? "全機通用捷徑已建置" : "全機只需建立 1 條通用捷徑",
-                trailing: isReady ? "CONFIGURED" : "PENDING"
-            )
-
-            Text("不用為每個 App 分開設定。建好這 1 條通用自動化後，在 Chrono Isle「防線」直接開關任何 App 都會即時生效。")
-                .font(IsleTheme.body(13))
+    private var introSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(isWorking ? "自動攔截已經設定好了" : "讓 Isle 在你打開社群時跳出來")
+                .font(IsleTheme.display(22, weight: .bold))
+                .foregroundStyle(IsleTheme.ivoryInk)
+            Text("iPhone 規定這一步要你親手做，但只要一次。之後要管哪些 App，在「防線」裡開關就好。")
+                .font(IsleTheme.body(14))
                 .foregroundStyle(IsleTheme.silverHalideSecondary)
                 .lineSpacing(3)
-
-            if let lastHeartbeat = store.state.lastShortcutHeartbeatAt {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(IsleTheme.patinaGreen)
-                        .frame(width: 7, height: 7)
-                    let appLabel = store.state.lastDetectedAppName ?? "受控 App"
-                    Text("最近真實心跳：\(appLabel) · \(lastHeartbeat.formatted(date: .abbreviated, time: .shortened))")
-                        .font(IsleTheme.body(12, weight: .medium))
-                        .foregroundStyle(IsleTheme.patinaGreen)
-                }
-            }
-
-            if case .staleNeedsCheck(let days) = health {
-                Text("已超過 \(days) 天未收到捷徑心跳；建議點下方「實測驗證心跳」確認自動化仍維持「立即執行」。")
-                    .font(IsleTheme.body(12, weight: .medium))
-                    .foregroundStyle(IsleTheme.kodakGold)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(IsleTheme.kodakGold.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            if let last = store.state.lastShortcutHeartbeatAt {
+                Label(
+                    "上次運作：\(last.formatted(date: .abbreviated, time: .shortened))",
+                    systemImage: "checkmark.circle.fill"
+                )
+                .font(IsleTheme.body(13, weight: .medium))
+                .foregroundStyle(IsleTheme.patinaGreen)
             }
         }
     }
 
-    // MARK: - Animated 4-Step Flow Visualizer
-
-    private var interactiveFlowVisualizerSection: some View {
-        let steps = AutomationStep.allCases
-        let current = steps[activeStepIndex]
-
-        return VStack(alignment: .leading, spacing: 14) {
-            EditorialSectionHeader("4 ACTIONS FLOW", title: "60 秒建立全機通用攔截自動化")
-
-            // Animated horizontal step flow bar
-            HStack(spacing: 6) {
-                ForEach(Array(steps.enumerated()), id: \.element.id) { idx, step in
-                    let isSelected = idx == activeStepIndex
-                    Button {
-                        HapticAlarmEngine.shared.playHardwareClick()
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            activeStepIndex = idx
-                        }
-                    } label: {
-                        VStack(spacing: 4) {
-                            Text(step.code)
-                                .font(IsleTheme.eyebrow(10, weight: .bold))
-                                .foregroundStyle(isSelected ? IsleTheme.cinemaObsidian : IsleTheme.silverHalideSecondary)
-                            Text(step.shortLabel)
-                                .font(IsleTheme.body(11, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? IsleTheme.cinemaObsidian : IsleTheme.ivoryInk.opacity(0.8))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(isSelected ? IsleTheme.kodakGold : IsleTheme.celluloidSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .strokeBorder(isSelected ? Color.clear : IsleTheme.hairline, lineWidth: 0.6)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            // Active step detail + complete step list
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(steps.enumerated()), id: \.element.id) { idx, step in
-                    let isCurrent = idx == activeStepIndex
-                    HStack(alignment: .top, spacing: 12) {
-                        Text(step.code)
-                            .font(IsleTheme.eyebrow(10, weight: .bold))
-                            .foregroundStyle(isCurrent ? IsleTheme.cinemaObsidian : IsleTheme.ivoryInk)
-                            .frame(width: 26, height: 26)
-                            .background(isCurrent ? IsleTheme.kodakGold : IsleTheme.elevatedReel)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                        Text(step.detailText)
-                            .font(IsleTheme.body(13, weight: isCurrent ? .medium : .regular))
-                            .foregroundStyle(isCurrent ? IsleTheme.ivoryInk : IsleTheme.silverHalideSecondary)
+    private var stepsSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(steps) { step in
+                HStack(alignment: .top, spacing: 12) {
+                    Text("\(step.id)")
+                        .font(IsleTheme.numeric(14, weight: .bold))
+                        .foregroundStyle(IsleTheme.cinemaObsidian)
+                        .frame(width: 28, height: 28)
+                        .background(IsleTheme.kodakGold)
+                        .clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(step.title)
+                            .font(IsleTheme.body(15, weight: .semibold))
+                            .foregroundStyle(IsleTheme.ivoryInk)
+                        Text(step.detail)
+                            .font(IsleTheme.body(13))
+                            .foregroundStyle(IsleTheme.silverHalideSecondary)
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.vertical, 2)
                 }
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    openShortcutsAutomationCreator()
-                } label: {
-                    Label("開啟捷徑自動化", systemImage: "arrow.up.forward.app")
+            if let gate = IsleShortcutLinks.gate {
+                Button { openURL(gate) } label: {
+                    Label("加入「Isle 守門」捷徑", systemImage: "plus.circle.fill")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(CinemaActionButtonStyle())
+            }
+            Button {
+                openShortcutsAutomationCreator()
+            } label: {
+                Label("打開「捷徑」新增自動化", systemImage: "arrow.up.forward.app")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(CinemaActionButtonStyle())
+        }
+    }
 
+    // MARK: - 測試
+
+    private var verificationTargetApp: MonitoredApp? {
+        store.state.monitoredApps.first { $0.isEnabled && $0.websiteDomain == nil && $0.launchURL != nil }
+    }
+
+    private var verificationSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            EditorialSectionHeader("TEST", title: "測試有沒有設定成功")
+
+            if verificationSucceeded {
+                Label("成功！打開 \(store.state.lastDetectedAppName ?? "受控 App") 時 Isle 有收到。", systemImage: "checkmark.seal.fill")
+                    .font(IsleTheme.body(14, weight: .semibold))
+                    .foregroundStyle(IsleTheme.patinaGreen)
+            } else if verificationFailed {
+                Text("沒有收到。最常見的原因：\n• 自動化選成「執行前先詢問」，要改成「立即執行」\n• 選到「已關閉」，要改成「已開啟」\n• 自動化裡沒有勾到剛才打開的 App")
+                    .font(IsleTheme.body(13))
+                    .foregroundStyle(IsleTheme.kodakGold)
+                    .lineSpacing(4)
+            }
+
+            if let target = verificationTargetApp, let url = target.launchURL {
+                Text("會打開 \(target.name)，看到畫面後再切回這裡。")
+                    .font(IsleTheme.body(13))
+                    .foregroundStyle(IsleTheme.silverHalideSecondary)
                 Button {
-                    coordinator.triggerTestCinemaBreach(level: 2)
+                    HapticAlarmEngine.shared.playHardwareClick()
+                    verificationRequestedAt = Date()
+                    verificationSucceeded = false
+                    verificationFailed = false
+                    openURL(url)
                 } label: {
-                    Label("試拉警報", systemImage: "bell.badge")
+                    Label("打開 \(target.name) 測試", systemImage: "arrow.up.right.square")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(CinemaActionButtonStyle(
                     fill: IsleTheme.celluloidSurface,
                     foreground: IsleTheme.kodakGold
                 ))
-            }
-        }
-    }
-
-    // MARK: - Real Heartbeat Verification
-
-    private var verificationTargetApp: MonitoredApp? {
-        if let ig = store.state.monitoredApps.first(where: {
-            $0.name.lowercased().contains("instagram") && $0.launchURL != nil
-        }) {
-            return ig
-        }
-        return store.state.monitoredApps.first(where: { $0.isEnabled && $0.launchURL != nil })
-            ?? store.state.monitoredApps.first(where: { $0.launchURL != nil })
-    }
-
-    private var liveHeartbeatVerificationSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            EditorialSectionHeader(
-                "HEARTBEAT TEST",
-                title: "實機心跳驗證",
-                trailing: verificationSucceeded ? "VERIFIED" : nil
-            )
-
-            Text("建好自動化後，點下方按鈕跳轉開啟受控 App（如 Instagram）再切回 Chrono Isle；只要系統收到捷徑回傳的心跳紀錄，代表真實攔截鏈路已打通。")
-                .font(IsleTheme.body(13))
-                .foregroundStyle(IsleTheme.silverHalideSecondary)
-                .lineSpacing(3)
-
-            if verificationSucceeded {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundStyle(IsleTheme.patinaGreen)
-                    Text("實機驗證成功！已收到 \(store.state.lastDetectedAppName ?? "受控 App") 回傳的真實捷徑心跳。")
-                        .font(IsleTheme.body(13, weight: .semibold))
-                        .foregroundStyle(IsleTheme.patinaGreen)
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(IsleTheme.patinaGreen.opacity(0.14))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-
-            if let target = verificationTargetApp, let url = target.launchURL {
-                Button {
-                    HapticAlarmEngine.shared.playHardwareClick()
-                    verificationRequestedAt = Date()
-                    verificationSucceeded = false
-                    openURL(url)
-                } label: {
-                    HStack {
-                        Image(systemName: "waveform.path.ecg")
-                        Text("實測開啟 \(target.name) 驗證心跳")
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                    }
-                    .font(IsleTheme.body(14, weight: .semibold))
-                    .foregroundStyle(IsleTheme.ivoryInk)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(IsleTheme.celluloidSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(IsleTheme.hairline, lineWidth: 0.7))
-                }
-                .buttonStyle(.plain)
             } else {
-                Text("請先於「防線 → 受控 App 清單」加入至少 1 個 App（例如 Instagram），即可在此實測心跳。")
-                    .font(IsleTheme.body(12))
+                Text("先到「防線」加入至少一個 App，就能在這裡測試。")
+                    .font(IsleTheme.body(13))
                     .foregroundStyle(IsleTheme.silverHalideSecondary)
             }
         }
     }
 
-    // MARK: - Options & Secondary Guides
+    private func finishVerification() {
+        guard let requested = verificationRequestedAt else { return }
+        store.reloadFromDisk()
+        // 狀態檔的時間只精確到秒，比對時留一秒餘裕
+        if let heartbeat = store.state.lastShortcutHeartbeatAt, heartbeat >= requested.addingTimeInterval(-1) {
+            verificationSucceeded = true
+            verificationFailed = false
+            HapticAlarmEngine.shared.playSuccessPulse()
+        } else {
+            verificationFailed = true
+        }
+        verificationRequestedAt = nil
+    }
 
-    private var autoSyncOptionsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            EditorialSectionHeader("AUTO SYNC", title: "連動設定")
+    // MARK: - 選用項目
 
-            Toggle("捷徑觸發時自動將新 App 收錄進受控清單", isOn: Binding(
+    private var closeAutomationSection: some View {
+        DisclosureGroup("選用：時間到還沒離開就響警報", isExpanded: $showCloseAutomation) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("再新增一條自動化：同樣的 App，選「已關閉」和「立即執行」，只放一個動作「通知 Chrono Isle 已離開受控 App」。")
+                Text("有了它，Isle 才知道你離開了沒：提早離開不會誤響，賴著不走才會響。沒設定的話，時間到只會跳通知。")
+                Text("另外，把「捷徑」App 也勾進第一條自動化，半夜想偷偷關掉它時也會被攔下。")
+            }
+            .font(IsleTheme.body(13))
+            .foregroundStyle(IsleTheme.silverHalideSecondary)
+            .lineSpacing(4)
+            .padding(.top, 6)
+        }
+        .font(IsleTheme.body(14, weight: .medium))
+        .foregroundStyle(IsleTheme.ivoryInk)
+        .tint(IsleTheme.silverHalideSecondary)
+    }
+
+    private var optionsSection: some View {
+        DisclosureGroup("其他選項", isExpanded: $showOptions) {
+            Toggle("自動化裡新勾的 App，自動加進受控清單", isOn: Binding(
                 get: { store.state.autoRegisterDetectedApps },
                 set: { store.setAutoRegisterDetectedApps($0) }
             ))
             .font(IsleTheme.body(14))
-            .foregroundStyle(IsleTheme.ivoryInk)
-            .tint(IsleTheme.kodakGold)
-
-            Toggle("我已完成「通用自動化」設定", isOn: Binding(
-                get: { store.state.universalShortcutConfigured },
-                set: { store.setUniversalShortcutConfigured($0) }
-            ))
-            .font(IsleTheme.body(14))
-            .foregroundStyle(IsleTheme.ivoryInk)
-            .tint(IsleTheme.patinaGreen)
+            .padding(.top, 6)
         }
+        .font(IsleTheme.body(14, weight: .medium))
+        .foregroundStyle(IsleTheme.ivoryInk)
+        .tint(IsleTheme.kodakGold)
     }
 
     private var safariExtensionSection: some View {
@@ -349,28 +259,9 @@ public struct ShortcutsWizardView: View {
         }
     }
 
-    private var strictExpiryDisclosureSection: some View {
-        DisclosureGroup("進階：通行證到期強化控制與防偷關建議", isExpanded: $showStrictExpiryDetails) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("A. 提早離開不誤響：再建一條「App 已關閉 ＋ 立即執行」→「取得目前的 App」→「通知 Chrono Isle 已離開受控 App」。")
-                Text("B. 到期物理拉回：搭配 iOS「Chrono Isle 通行中」專注模式，在結束時自動檢查是否應攔截並喚醒警報。")
-                Text("C. 防半夜偷關：強烈建議把「捷徑」App 本身也勾進同一條監聽自動化清單。")
-            }
-            .font(IsleTheme.body(12))
-            .foregroundStyle(IsleTheme.silverHalideSecondary)
-            .lineSpacing(4)
-            .padding(.top, 6)
-        }
-        .font(IsleTheme.body(13, weight: .medium))
-        .foregroundStyle(IsleTheme.silverHalideSecondary)
-        .tint(IsleTheme.silverHalideSecondary)
-    }
-
     private func openShortcutsAutomationCreator() {
         if let createURL = URL(string: "shortcuts://create-automation") {
             openURL(createURL)
-        } else if let fallback = URL(string: "shortcuts://") {
-            openURL(fallback)
         }
     }
 }
