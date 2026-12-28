@@ -217,15 +217,16 @@ public final class PhonebiaStore {
             state.activeFocusSession = nil
             let redirects = state.breachHistory.filter { $0.outcome == .redirectedToStudy }.count
             let streak = RuleEngine.currentStreakDays(in: state, at: focus.targetEndAt)
-            let todaySessions = RuleEngine.todayFocusSessionCount(in: state, at: focus.targetEndAt)
+            let progress = RuleEngine.completedFocusProgress(in: state, at: focus.targetEndAt)
             let gift = IsleDropEngine.spawnGiftBox(
                 into: &state.isleWorld,
                 title: focus.title,
                 focusMinutes: focus.durationMinutes,
                 streakDays: streak,
                 studyRedirectCount: redirects,
-                totalCompletedSessions: state.completedFocusReels.count,
-                todaySessionCount: todaySessions,
+                totalCompletedSessions: progress.totalSessions,
+                todaySessionCount: progress.todaySessions,
+                totalFocusMinutes: progress.totalMinutes,
                 at: focus.targetEndAt
             )
             var repairedMsg = ""
@@ -307,6 +308,21 @@ public final class PhonebiaStore {
         return state.monitoredApps.first {
             MonitoredAppPreset.fuzzyMatchName(trimmed, against: $0)
         }
+    }
+
+    /// 網站沒有對應的 App，但警報統計與緊急通行都需要穩定的身分：同一網域永遠得到同一個 ID。
+    /// `register` 為 true 時（申請通行證）會存進清單，否則只回傳臨時對象。
+    public func websiteTarget(forDomain rawDomain: String, register: Bool) -> MonitoredApp {
+        let domain = BlockedWebsite.normalizeDomain(rawDomain)
+        let target = MonitoredApp.website(domain: domain)
+        if let existing = state.monitoredApps.first(where: { $0.id == target.id || $0.name == target.name }) {
+            return existing
+        }
+        if register {
+            state.monitoredApps.append(target)
+            save()
+        }
+        return target
     }
 
     public func setUniversalShortcutConfigured(_ configured: Bool) {
@@ -437,10 +453,8 @@ public final class PhonebiaStore {
         guard let idx = state.schedules.firstIndex(where: { $0.id == rule.id }) else { return false }
         let existing = state.schedules[idx]
         if existing.isLockedIn(at: now) {
-            // While locked in, disallow disabling or shortening lock-in
-            if !rule.isEnabled {
-                return false
-            }
+            // 鎖定期間只能加嚴：不可停用、提早解鎖、縮短時段、減少星期或移除套用對象
+            guard rule.isAtLeastAsStrict(as: existing) else { return false }
         }
         state.schedules[idx] = rule
         save()
@@ -495,6 +509,8 @@ public final class PhonebiaStore {
             appliesToAllApps: appliesToAllApps,
             targetAppIDs: targetAppIDs
         )
+        // 既有的全 App 鎖定若比較晚結束就保留，避免「再鎖一次短的」反而提早解鎖
+        if let current = state.quickLock, current.appliesToAllApps, current.endsAt > session.endsAt { return }
         state.quickLock = session
         save()
     }
@@ -507,7 +523,12 @@ public final class PhonebiaStore {
     // MARK: - Emergency Config & Passes
 
     public func updateEmergencyConfig(_ config: EmergencyConfig) {
-        state.emergencyConfig = config
+        var sanitized = config
+        // 承諾句留空會讓「手動宣誓」形同虛設，改回預設句。
+        if sanitized.commitmentPhrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            sanitized.commitmentPhrase = EmergencyConfig().commitmentPhrase
+        }
+        state.emergencyConfig = sanitized
         save()
         if !config.strictPassExpiryAlarm {
             PassEnforcementService.shared.disarm(deactivateAudio: true)
@@ -900,16 +921,20 @@ public final class PhonebiaStore {
             startedAt: now,
             targetEndAt: targetEndAt,
             durationMinutes: clamped,
-            isActive: true
+            isActive: true,
+            priorQuickLock: state.quickLock
         )
         state.activeFocusSession = session
         state.mayorProfile.defaultBuildMinutes = clamped
-        state.quickLock = QuickLockSession(
-            startedAt: now,
-            endsAt: targetEndAt,
-            appliesToAllApps: true,
-            targetAppIDs: []
-        )
+        let existingLockOutlastsBuild = state.quickLock.map { $0.appliesToAllApps && $0.endsAt >= targetEndAt } ?? false
+        if !existingLockOutlastsBuild {
+            state.quickLock = QuickLockSession(
+                startedAt: now,
+                endsAt: targetEndAt,
+                appliesToAllApps: true,
+                targetAppIDs: []
+            )
+        }
         save()
         LiveActivityManager.shared.startBuildActivity(
             session: session,
@@ -927,7 +952,8 @@ public final class PhonebiaStore {
         let elapsedSec = focus.elapsedSeconds(at: now)
         state.activeFocusSession = nil
         if let ql = state.quickLock, ql.endsAt == focus.targetEndAt {
-            state.quickLock = nil
+            // 開工前若已有即時鎖定，提早收工要還原它，而不是連同原本的鎖一起解除
+            state.quickLock = focus.priorQuickLock.flatMap { $0.endsAt > now ? $0 : nil }
         }
         LiveActivityManager.shared.endAllBuildActivities()
         AlarmKitScheduler.shared.cancelFilmingCompletion()
@@ -1084,15 +1110,16 @@ public final class PhonebiaStore {
     public func spawnBonusGiftBox(title: String = "手動獎勵空投", focusMinutes: Int = 25, at date: Date = Date()) -> IsleBuildingInstance {
         let redirects = state.breachHistory.filter { $0.outcome == .redirectedToStudy }.count
         let streak = RuleEngine.currentStreakDays(in: state, at: date)
-        let todaySessions = RuleEngine.todayFocusSessionCount(in: state, at: date)
+        let progress = RuleEngine.completedFocusProgress(in: state, at: date)
         let gift = IsleDropEngine.spawnGiftBox(
             into: &state.isleWorld,
             title: title,
             focusMinutes: focusMinutes,
             streakDays: streak,
             studyRedirectCount: redirects,
-            totalCompletedSessions: state.completedFocusReels.count,
-            todaySessionCount: todaySessions,
+            totalCompletedSessions: progress.totalSessions,
+            todaySessionCount: progress.todaySessions,
+            totalFocusMinutes: progress.totalMinutes,
             at: date
         )
         save()
@@ -1107,6 +1134,32 @@ public final class PhonebiaStore {
         NotificationService.shared.cancelNightlyIslandReminder()
         save()
         return unboxed
+    }
+
+    /// 開箱並附上「是不是第一次拿到」，給揭曉畫面用。
+    public func unboxForReveal(id: UUID) -> IsleUnboxReveal? {
+        let known = state.isleWorld.discoveredKeys
+        guard let unboxed = unboxGift(id: id) else { return nil }
+        return IsleUnboxReveal(instance: unboxed, isNewDiscovery: !known.contains(unboxed.buildingKey))
+    }
+
+    /// 把倉庫裡的建築放到第一個空位；島滿時回傳 false。
+    @discardableResult
+    public func placeFromWarehouse(id: UUID) -> Bool {
+        guard state.isleWorld.warehouseBuildings.contains(where: { $0.id == id }),
+              let tile = IsleDropEngine.nextEmptyTile(in: state.isleWorld) else { return false }
+        return moveBuilding(id: id, toX: tile.x, toY: tile.y)
+    }
+
+    /// 只在空島時載入示範建築，而且不碰歷史紀錄，避免假資料混進使用者的統計。
+    @discardableResult
+    public func loadShowcaseIsland(now: Date = Date()) -> Bool {
+        guard state.isleWorld.buildings.isEmpty else { return false }
+        let demo = IsleDropEngine.seededShowcaseWorld(now: now)
+        state.isleWorld.buildings = demo.buildings
+        state.isleWorld.discoveredKeys.formUnion(demo.discoveredKeys)
+        save()
+        return true
     }
 
     @discardableResult

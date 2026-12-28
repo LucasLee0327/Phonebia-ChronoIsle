@@ -213,6 +213,21 @@ public enum RuleEngine {
             .count
     }
 
+    /// 條件彩蛋用的進度：只計入做滿時間的開工，提早收工不算「完成 1 場」。
+    public static func completedFocusProgress(
+        in state: PhonebiaState,
+        at date: Date = Date(),
+        calendar: Calendar = .current
+    ) -> (totalSessions: Int, todaySessions: Int, totalMinutes: Int) {
+        let completed = state.completedFocusReels.filter(\.completedNormally)
+        return (
+            completed.count,
+            // 以結束時間歸日：23:50 開工、00:15 完成的一場算在新的一天
+            completed.filter { calendar.isDate($0.endedAt, inSameDayAs: date) }.count,
+            completed.reduce(0) { $0 + $1.durationMinutes }
+        )
+    }
+
     public static func todaySoberRatio(
         in state: PhonebiaState,
         at date: Date = Date(),

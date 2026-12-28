@@ -119,7 +119,7 @@ public struct DefenseStudioView: View {
                         store.updateAlarmSettings(s)
                     }
                 ))
-                Toggle("L2+ 顯示片場娛樂頭條速報（小報風格）", isOn: settingsBinding(\.showTabloidHeadlines))
+                Toggle("L2+ 顯示島嶼娛樂頭條速報（小報風格）", isOn: settingsBinding(\.showTabloidHeadlines))
                 Toggle("啟用 L4 最高警戒鎖定（Opt-in）", isOn: settingsBinding(\.l4OptInEnabled))
             }
             .font(IsleTheme.body(14, weight: .regular))
@@ -157,7 +157,7 @@ public struct DefenseStudioView: View {
                 trailing: "180s 雙倍充能"
             )
 
-            Text("點擊攔截頁「改去讀書」將立刻停止警報並跳轉學習 App；停留滿 180 秒返回可獲雙倍充能並撕除 L3 NG 封條（每日上限 3 次）。")
+            Text("點擊攔截頁「改去讀書」將立刻停止警報並跳轉學習 App；停留滿 180 秒返回可獲雙倍充能並免費重建 L3 廢墟（每日上限 3 次）。")
                 .font(IsleTheme.body(12, weight: .regular))
                 .foregroundStyle(IsleTheme.silverHalideSecondary)
                 .lineSpacing(3)

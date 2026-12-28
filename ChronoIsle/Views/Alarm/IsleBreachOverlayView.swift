@@ -31,6 +31,10 @@ public struct IsleBreachOverlayView: View {
         store.state.alarmSettings.extremeRedWashEnabled || session.escalationLevel >= 4
     }
 
+    private var hasFlashcards: Bool {
+        store.state.flashcardDecks.contains { !$0.cards.isEmpty }
+    }
+
     private var headlineText: String {
         if let focusTitle = session.activeFocusTitle, !focusTitle.isEmpty {
             return "【快報】島主開工《\(focusTitle)》途中，本週第 \(session.weeklyAppBreachCount) 次偷點開 \(session.app.name)！"
@@ -131,6 +135,10 @@ public struct IsleBreachOverlayView: View {
                 showFlashcardChallenge = false
                 coordinator.redeemActiveBreach(outcome: .dismissed, unlockMethod: "flashcard")
             }
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(IsleTheme.deepOceanSlate.ignoresSafeArea())
+            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showQRScanner) {
             QRCodeScannerView(expectedPayload: store.state.qrKeyConfig.qrPayload) {
@@ -142,17 +150,21 @@ public struct IsleBreachOverlayView: View {
 
     private var breakingNewsRibbon: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
-            let offset = CGFloat(tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 9.0) / 9.0)
+            let phase = CGFloat(tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 9.0) / 9.0)
             GeometryReader { geo in
-                let w = max(geo.size.width, 320)
                 HStack(spacing: 32) {
-                    Text("BREAKING NEWS ▸ \(headlineText)")
-                    Text("BREAKING NEWS ▸ \(headlineText)")
+                    ForEach(0..<3, id: \.self) { _ in
+                        Text("BREAKING NEWS ▸ \(headlineText)")
+                    }
                 }
                 .font(IsleTheme.eyebrow(11, weight: .bold))
                 .foregroundStyle(IsleTheme.cautionYellow)
                 .fixedSize()
-                .offset(x: -offset * w)
+                // 每輪剛好位移「一則快訊＋間距」，接縫才不會跳動
+                .visualEffect { content, proxy in
+                    content.offset(x: -phase * (proxy.size.width + 32) / 3)
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
             }
             .frame(height: 28)
             .background(IsleTheme.breakingRed)
@@ -335,6 +347,19 @@ public struct IsleBreachOverlayView: View {
                 }
                 .disabled(qrFallbackSeconds > 0)
                 .buttonStyle(IsleSecondaryButtonStyle())
+            } else if session.escalationLevel >= 3 && !hasFlashcards {
+                // 沒有任何閃卡時改走著陸練習，避免 L3 變成按了也解不開的死路
+                Button {
+                    coordinator.silenceAlarmForActiveTask()
+                    showGrounding = true
+                } label: {
+                    Label("進行 30 秒著陸練習解除", systemImage: "wind")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(IsleActionButtonStyle())
+                Text("到「防線 → 代價與導流」匯入閃卡後，答對 3 張可直接贖回廢墟。")
+                    .font(IsleTheme.body(11))
+                    .foregroundStyle(IsleTheme.mistSecondary)
             } else if session.escalationLevel >= 3 {
                 Button {
                     coordinator.silenceAlarmForActiveTask()

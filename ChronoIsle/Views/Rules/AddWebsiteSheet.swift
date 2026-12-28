@@ -91,7 +91,7 @@ public struct AddWebsiteSheet: View {
                             Text("加入網站封鎖清單")
                         }
                     }
-                    .disabled(BlockedWebsite.normalizeDomain(customDomain).isEmpty)
+                    .disabled(!isValidDomain)
                 }
 
                 if !unaddedPresets.isEmpty {
@@ -140,6 +140,12 @@ public struct AddWebsiteSheet: View {
                 }
             }
         }
+    }
+
+    /// 只打「threads」不會比對到任何網站，所以至少要有一個點。
+    private var isValidDomain: Bool {
+        let domain = BlockedWebsite.normalizeDomain(customDomain)
+        return domain.contains(".") && !domain.hasPrefix(".") && !domain.hasSuffix(".") && !domain.contains(" ")
     }
 
     private var normalizedQuery: String {

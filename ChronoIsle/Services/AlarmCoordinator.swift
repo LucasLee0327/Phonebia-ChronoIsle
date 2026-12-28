@@ -400,6 +400,10 @@ public final class AlarmCoordinator {
     }
 
     private func beginSession(_ session: ActiveBreachSession, settings: AlarmSettings, interruptOtherAudio: Bool = false) {
+        // 前一個警報還沒解除就被新的取代時，先幫舊紀錄補上結束時間
+        if let replaced = activeBreach?.eventID {
+            PhonebiaStore.shared.finalizeBreach(id: replaced, outcome: .dismissed, dismissedAt: session.startedAt)
+        }
         graceTimer?.invalidate()
         graceTimer = nil
         audioBurstTimer?.invalidate()

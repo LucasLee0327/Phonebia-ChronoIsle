@@ -31,7 +31,7 @@ public final class LiveActivityManager {
         let state = BuildActivityAttributes.ContentState(
             lockedAppCount: lockedAppCount,
             isRedAlert: false,
-            statusTag: "REC · 24 FPS"
+            statusTag: "施工中"
         )
         let content = ActivityContent(state: state, staleDate: session.targetEndAt)
         _ = try? Activity<BuildActivityAttributes>.request(

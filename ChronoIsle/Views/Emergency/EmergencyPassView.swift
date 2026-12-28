@@ -99,6 +99,7 @@ public struct EmergencyPassView: View {
             .onChange(of: router.emergencyPreselectedAppID) { _, newValue in
                 if let newValue {
                     selectedAppID = newValue
+                    syncInitialSelection()
                     stage = .configureRequest
                 }
             }
@@ -537,7 +538,17 @@ public struct EmergencyPassView: View {
                         .foregroundStyle(IsleTheme.silverHalideSecondary)
                         .multilineTextAlignment(.center)
 
-                    if let app = store.findApp(id: pass.appID), let url = app.launchURL {
+                    if let app = store.findApp(id: pass.appID), let domain = app.websiteDomain,
+                       let syncURL = SafariSyncBuilder.makeSyncURL(from: store.state, returnToDomain: domain) {
+                        // 網站由 Safari 擴充攔截，擴充要收到新的通行證才會放行
+                        Button {
+                            openURL(syncURL)
+                        } label: {
+                            Label("同步通行證到 Safari 並前往 \(domain)", systemImage: "safari.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(CinemaActionButtonStyle(fill: IsleTheme.patinaGreen, foreground: IsleTheme.cinemaObsidian))
+                    } else if let app = store.findApp(id: pass.appID), let url = app.launchURL {
                         Button {
                             openURL(url)
                         } label: {
@@ -599,7 +610,9 @@ public struct EmergencyPassView: View {
         switch stage {
         case .coolingDown(let total, let remaining):
             if tick.timeIntervalSince(lastWholeSecondTick) >= 1.0 {
-                lastWholeSecondTick = tick
+                // 逐秒推進基準點，避免 0.1 秒計時器的誤差累積讓倒數越走越慢；離開畫面太久則重新對時
+                let gap = tick.timeIntervalSince(lastWholeSecondTick)
+                lastWholeSecondTick = gap < 2 ? lastWholeSecondTick.addingTimeInterval(1) : tick
                 let next = remaining - 1
                 if next <= 0 {
                     HapticAlarmEngine.shared.playSuccessPulse()
@@ -630,7 +643,7 @@ public struct EmergencyPassView: View {
         let pass = store.issueInstantShortPass(for: app)
         NotificationService.shared.scheduleEmergencyPassExpiryNotifications(for: pass, strictMode: false)
         stage = .passIssued(pass.id)
-        if let url = app.launchURL {
+        if app.websiteDomain == nil, let url = app.launchURL {
             openURL(url)
         }
     }
@@ -665,6 +678,6 @@ public struct EmergencyPassView: View {
     }
 
     private func formatMMSS(_ seconds: Int) -> String {
-        String(format: "%02d:%02d", seconds / 60, seconds % 60)
+        IsleTimeFormat.countdown(seconds)
     }
 }

@@ -23,6 +23,7 @@ public final class LearningRedirectService {
         now: Date = Date(),
         openURLAction: ((URL) -> Void)? = nil
     ) {
+        let eventID = AlarmCoordinator.shared.activeBreach?.eventID
         AlarmCoordinator.shared.dismissActiveBreach(outcome: .redirectedToStudy)
 
         let claim = RedirectPendingClaim(
@@ -37,9 +38,29 @@ public final class LearningRedirectService {
             if let openURLAction {
                 openURLAction(url)
             } else {
-                UIApplication.shared.open(url)
+                UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+                    guard !opened else { return }
+                    Task { @MainActor in
+                        self?.handleRedirectOpenFailure(target: target, eventID: eventID, store: store)
+                    }
+                }
             }
+        } else {
+            handleRedirectOpenFailure(target: target, eventID: eventID, store: store)
         }
+    }
+
+    /// 學習 App 沒裝或網址打不開：撤回待領獎勵，也不把這次算進「導流讀書」次數。
+    public func handleRedirectOpenFailure(
+        target: LearningRedirectTarget,
+        eventID: UUID?,
+        store: PhonebiaStore = .shared
+    ) {
+        store.setPendingRedirectClaim(nil)
+        if let eventID {
+            store.finalizeBreach(id: eventID, outcome: .dismissed)
+        }
+        store.statusBannerMessage = "打不開「\(target.name)」，請確認已安裝，或到「防線 → 代價與導流」更換學習目標"
     }
 
     @discardableResult

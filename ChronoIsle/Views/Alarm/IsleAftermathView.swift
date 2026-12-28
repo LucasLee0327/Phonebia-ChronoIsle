@@ -68,9 +68,9 @@ public struct IsleAftermathView: View {
                 .buttonStyle(IsleActionButtonStyle())
 
                 Button {
-                    let appID = summary.app.id
+                    let app = summary.app
                     coordinator.clearAftermath()
-                    router.routeToEmergencyPassFromBreach(forAppID: appID)
+                    router.routeToEmergencyPassFromBreach(forAppID: app.id, app: app)
                 } label: {
                     Text("若確有急事，轉入高摩擦審核通道（強制 ≥30 秒）")
                         .font(IsleTheme.body(12))

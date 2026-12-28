@@ -47,9 +47,11 @@ public struct CheckAppAccessIntent: AppIntent {
                 decision = RuleEngine.evaluate(appName: name, in: store.state, at: now, isCallActive: isCallActive)
             }
         } else if let targetApp {
-            store.setUniversalShortcutConfigured(true)
-            store.markShortcutConfigured(id: targetApp.id, configured: true)
             resolvedApp = store.findApp(id: targetApp.id)
+            if let resolvedApp {
+                // 單一 App 模式也要留下心跳，否則首頁會一直顯示捷徑未偵測
+                store.recordShortcutHeartbeat(appName: resolvedApp.name, autoRegisterIfMissing: false, at: now)
+            }
             decision = RuleEngine.evaluate(appID: targetApp.id, in: store.state, at: now, isCallActive: isCallActive)
         } else if let first = store.state.monitoredApps.first {
             resolvedApp = first

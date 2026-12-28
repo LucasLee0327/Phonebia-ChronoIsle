@@ -100,8 +100,8 @@ public enum EscalationEngine {
     ) -> String {
         let count = max(1, weeklyAppBreaches)
         if let focusTitle, !focusTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "【片場外流】主角拍攝《\(focusTitle)》途中，本週第 \(count) 次宣稱只回訊息卻點開 \(appName)！"
+            return "【島嶼快報】島主開工《\(focusTitle)》途中，本週第 \(count) 次宣稱只回訊息卻點開 \(appName)！"
         }
-        return "【片場外流】主角本週第 \(count) 次大拇指叛變，宣稱只看一眼卻點開 \(appName)！"
+        return "【島嶼快報】島主本週第 \(count) 次大拇指叛變，宣稱只看一眼卻點開 \(appName)！"
     }
 }

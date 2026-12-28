@@ -166,6 +166,15 @@ public final class NotificationService {
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
     }
 
+    /// 下一個 21:30；今晚已過就排明晚，否則睡前才開 App 的人永遠收不到提醒。
+    nonisolated public static func nextNightlyReminderDate(after now: Date, calendar: Calendar = .current) -> Date? {
+        calendar.nextDate(
+            after: now,
+            matching: DateComponents(hour: 21, minute: 30, second: 0),
+            matchingPolicy: .nextTime
+        )
+    }
+
     public func scheduleNightlyIslandReminder(
         enabled: Bool,
         unopenedGiftCount: Int,
@@ -179,10 +188,8 @@ public final class NotificationService {
 
         guard enabled, (unopenedGiftCount > 0 || ruinedBuildingCount > 0) else { return }
 
-        var comps = calendar.dateComponents([.year, .month, .day], from: now)
-        comps.hour = 21
-        comps.minute = 30
-        guard let fireDate = calendar.date(from: comps), fireDate > now else { return }
+        guard let fireDate = Self.nextNightlyReminderDate(after: now, calendar: calendar) else { return }
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
 
         let content = UNMutableNotificationContent()
         if unopenedGiftCount > 0 && ruinedBuildingCount > 0 {
