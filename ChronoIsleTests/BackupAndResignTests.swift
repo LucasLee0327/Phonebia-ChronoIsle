@@ -4,6 +4,9 @@ import XCTest
 
 @MainActor
 final class BackupAndResignTests: XCTestCase {
+    /// 固定在預設封鎖時段（23:30–07:00）以外，測試結果才不會隨執行時間改變。
+    private var noon: Date { Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())! }
+
     func testExportAndImportBackupRoundTrip() throws {
         let sourceURL = try makeTempStateURL()
         let sourceStore = PhonebiaStore(fileURL: sourceURL)
@@ -17,7 +20,7 @@ final class BackupAndResignTests: XCTestCase {
         XCTAssertFalse(destStore.state.monitoredApps.contains { $0.name == "BackupSentinel" })
         XCTAssertNil(destStore.state.mayorProfile.userBirthYear)
 
-        try destStore.importBackupData(backupData)
+        try destStore.importBackupData(backupData, now: noon)
 
         XCTAssertTrue(destStore.state.monitoredApps.contains { $0.name == "BackupSentinel" })
         XCTAssertEqual(destStore.state.mayorProfile.userBirthYear, 2007)
@@ -38,7 +41,7 @@ final class BackupAndResignTests: XCTestCase {
         }
         """.utf8)
 
-        try destStore.importBackupData(legacyJSON)
+        try destStore.importBackupData(legacyJSON, now: noon)
 
         XCTAssertEqual(destStore.state.schemaVersion, 3)
         XCTAssertEqual(destStore.state.isleWorld.rendererStyle, .sky3D)
@@ -50,12 +53,71 @@ final class BackupAndResignTests: XCTestCase {
         store.addMonitoredApp(MonitoredApp(name: "OriginalApp"))
         let originalDiskBytes = try Data(contentsOf: fileURL)
 
-        XCTAssertThrowsError(try store.importBackupData(Data("not json".utf8))) { error in
+        XCTAssertThrowsError(try store.importBackupData(Data("not json".utf8), now: noon)) { error in
             XCTAssertEqual(error as? PhonebiaStore.StateBackupError, .invalidBackupFormat)
         }
 
         XCTAssertTrue(store.state.monitoredApps.contains { $0.name == "OriginalApp" })
         XCTAssertEqual(try Data(contentsOf: fileURL), originalDiskBytes)
+    }
+
+    // MARK: - 還原不能當成繞過限制的後門
+
+    func testImportIsRefusedWhileBlockedAndLeavesStateUntouched() throws {
+        let url = try makeTempStateURL()
+        let store = PhonebiaStore(fileURL: url)
+        let backup = try store.exportBackupData()
+        store.addMonitoredApp(MonitoredApp(name: "AddedLater"))
+        let bytes = try Data(contentsOf: url)
+        let night = Calendar.current.date(bySettingHour: 23, minute: 45, second: 0, of: Date())!
+
+        XCTAssertThrowsError(try store.importBackupData(backup, now: night)) { error in
+            XCTAssertEqual(error as? PhonebiaStore.StateBackupError, .rulesProtected)
+        }
+        XCTAssertTrue(store.state.monitoredApps.contains { $0.name == "AddedLater" })
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+
+        XCTAssertNoThrow(try store.importBackupData(backup, now: noon))
+        XCTAssertFalse(store.state.monitoredApps.contains { $0.name == "AddedLater" })
+    }
+
+    func testImportIsAllowedWhileBlockedWhenProtectionIsOff() throws {
+        let store = PhonebiaStore(fileURL: try makeTempStateURL())
+        let backup = try store.exportBackupData()
+        XCTAssertTrue(store.setProtectRulesWhileBlocked(false, now: noon))
+        let night = Calendar.current.date(bySettingHour: 23, minute: 45, second: 0, of: Date())!
+        XCTAssertNoThrow(try store.importBackupData(backup, now: night))
+    }
+
+    func testImportKeepsTodaysUsageWithoutDuplicating() throws {
+        let store = PhonebiaStore(fileURL: try makeTempStateURL())
+        let app = try XCTUnwrap(store.findApp(named: "Instagram"))
+        XCTAssertNotNil(store.grantPurpose(.reply, for: app, now: noon.addingTimeInterval(-7200)))
+        let morning = try store.exportBackupData()
+        XCTAssertNotNil(store.grantPurpose(.leisure, for: app, now: noon.addingTimeInterval(-3600)))
+        let used = PurposeGate.remainingLeisureMinutes(in: store.state, at: noon)
+
+        try store.importBackupData(morning, now: noon)
+        XCTAssertEqual(PurposeGate.remainingLeisureMinutes(in: store.state, at: noon), used, "還原舊備份不能把今天的額度補滿")
+        XCTAssertEqual(store.state.purposeGrants.map(\.purpose), [.leisure, .reply], "維持由新到舊")
+
+        try store.importBackupData(try store.exportBackupData(), now: noon)
+        XCTAssertEqual(store.state.purposeGrants.count, 2)
+    }
+
+    func testImportNeedsUnlockedSettingsWhenPasscodeIsSet() throws {
+        let store = PhonebiaStore(fileURL: try makeTempStateURL())
+        let backup = try store.exportBackupData()
+        store.enableSettingsPasscode("1234")
+        store.relockSettings()
+
+        XCTAssertThrowsError(try store.importBackupData(backup, now: noon)) { error in
+            XCTAssertEqual(error as? PhonebiaStore.StateBackupError, .settingsLocked)
+        }
+        XCTAssertTrue(store.state.settingsLockEnabled)
+
+        XCTAssertTrue(store.unlockSettings(with: "1234"))
+        XCTAssertNoThrow(try store.importBackupData(backup, now: noon))
     }
 
     func testResignReminderScheduleProducesThreeStagesAndSkipsPast() {
