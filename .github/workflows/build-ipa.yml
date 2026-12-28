@@ -15,7 +15,7 @@ jobs:
   build-and-package:
     name: Test, Archive & Package ChronoIsle.ipa
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
-    runs-on: macos-15
+    runs-on: macos-26
 
     steps:
       - name: Checkout Repository
