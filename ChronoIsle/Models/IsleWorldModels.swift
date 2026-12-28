@@ -150,6 +150,21 @@ public enum BuildingArchetype: String, Codable, CaseIterable, Hashable, Sendable
     case bakery
     case onsenInn
     case goldenMonument
+    case townhouses
+    case campTent
+    case mushroomHouse
+    case koiGarden
+    case treehouse
+    case shrine
+    case tram
+    case clockTower
+    case hotAirBalloon
+    case carousel
+    case pagoda
+    case castle
+    case rocket
+    case snowGlobe
+    case sailingShip
 }
 
 public struct IsleBuildingDefinition: Identifiable, Hashable, Sendable {
@@ -163,6 +178,8 @@ public struct IsleBuildingDefinition: Identifiable, Hashable, Sendable {
     public let unlockHint: String
     public let subtitle: String
     public let isConditionalEasterEgg: Bool
+    /// 條件彩蛋中，提示寫明「保底／神物」也能開出的，仍留在隨機池。
+    public var canDropRandomly: Bool = false
 
     public var id: String { key }
 }
@@ -172,7 +189,7 @@ public enum IsleBuildingCatalog {
     public static let totalTiles = 25
 
     public static let allEntries: [IsleBuildingDefinition] = [
-        // Regular daily pool (10)
+        // Regular daily pool (26)
         IsleBuildingDefinition(
             key: "harbor_lighthouse", name: "海港燈塔", archetype: .lighthouse, rarity: .ed2Craft,
             primaryHex: "#F8FAFC", secondaryHex: "#E11D48", accentHex: "#FEF08A",
@@ -224,7 +241,88 @@ public enum IsleBuildingCatalog {
             unlockHint: "日常高稀有開箱", subtitle: "黃昏專屬的琥珀金條紋海岸燈塔", isConditionalEasterEgg: false
         ),
 
-        // Conditional Easter Eggs & High-Tier Wonders (10)
+        IsleBuildingDefinition(
+            key: "canal_townhouses", name: "運河彩色街屋", archetype: .townhouses, rarity: .ed1Common,
+            primaryHex: "#F4A261", secondaryHex: "#2A9D8F", accentHex: "#E9C46A",
+            unlockHint: "日常開工禮盒", subtitle: "三棟並肩的窄街屋，傍晚一扇一扇亮起燈", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "star_camp_tent", name: "星空露營地", archetype: .campTent, rarity: .ed1Common,
+            primaryHex: "#F2CC8F", secondaryHex: "#E07A5F", accentHex: "#FFB703",
+            unlockHint: "日常開工禮盒", subtitle: "帆布帳篷、小營火與一截坐著發呆的木頭", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "mushroom_cottage", name: "紅傘蘑菇屋", archetype: .mushroomHouse, rarity: .ed1Common,
+            primaryHex: "#FFF1DC", secondaryHex: "#E63946", accentHex: "#FFE8A3",
+            unlockHint: "日常開工禮盒", subtitle: "圓滾滾的白點紅傘下，住著不滑手機的小精靈", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "koi_garden", name: "錦鯉拱橋庭園", archetype: .koiGarden, rarity: .ed1Common,
+            primaryHex: "#8FD3DE", secondaryHex: "#C8553D", accentHex: "#FF8C42",
+            unlockHint: "日常開工禮盒", subtitle: "朱紅拱橋下，錦鯉慢慢游過的安靜水池", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "forest_treehouse", name: "樹梢秘密基地", archetype: .treehouse, rarity: .ed2Craft,
+            primaryHex: "#C68B59", secondaryHex: "#4C9F70", accentHex: "#FFD166",
+            unlockHint: "日常開工禮盒", subtitle: "搭在大樹上的小木屋，收訊不好剛剛好", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "mountain_shrine", name: "參道朱紅鳥居", archetype: .shrine, rarity: .ed2Craft,
+            primaryHex: "#F1E3D3", secondaryHex: "#D1382C", accentHex: "#FFD166",
+            unlockHint: "日常開工禮盒", subtitle: "走過鳥居與石燈籠，把雜念留在外面", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "tram_stop", name: "叮噹路面電車", archetype: .tram, rarity: .ed2Craft,
+            primaryHex: "#FFF4D6", secondaryHex: "#2E7D5B", accentHex: "#FFC857",
+            unlockHint: "日常開工禮盒", subtitle: "復古雙色電車準點進站，不等低頭族", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "mint_arcade_street", name: "薄荷騎樓老街", archetype: .townhouses, rarity: .ed2Craft,
+            primaryHex: "#A8DADC", secondaryHex: "#E76F51", accentHex: "#FFE8A3",
+            unlockHint: "日常開工禮盒", subtitle: "薄荷與珊瑚色的老街，走廊下總有一陣涼風", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "clock_tower", name: "守時鐘樓", archetype: .clockTower, rarity: .ed3Landmark,
+            primaryHex: "#D9C2A0", secondaryHex: "#3D5A80", accentHex: "#FFD166",
+            unlockHint: "日常高稀有開箱或連勝加成", subtitle: "四面大鐘守著全島，每一分鐘都算數", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "hot_air_balloon", name: "條紋熱氣球", archetype: .hotAirBalloon, rarity: .ed3Landmark,
+            primaryHex: "#FFF1DC", secondaryHex: "#EF476F", accentHex: "#FFD166",
+            unlockHint: "日常高稀有開箱或連勝加成", subtitle: "繫在草地上輕輕起伏，隨時準備升空", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "carousel", name: "旋轉木馬", archetype: .carousel, rarity: .ed3Landmark,
+            primaryHex: "#FFF1E6", secondaryHex: "#F28482", accentHex: "#F6BD60",
+            unlockHint: "日常高稀有開箱或連勝加成", subtitle: "金頂下的小馬一圈一圈，快樂不必無限下滑", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "five_story_pagoda", name: "朱雀五重塔", archetype: .pagoda, rarity: .ed3Landmark,
+            primaryHex: "#F1E3D3", secondaryHex: "#B23A2E", accentHex: "#F6BD60",
+            unlockHint: "日常高稀有開箱或連勝加成", subtitle: "層層飛簷往上疊，像一天一天累積的專注", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "cloud_castle", name: "雲端城堡", archetype: .castle, rarity: .ed4Wonder,
+            primaryHex: "#EDE7F6", secondaryHex: "#6D83F2", accentHex: "#FFD166",
+            unlockHint: "奇蹟級開箱或保底必出", subtitle: "四座尖塔與飄揚旗幟，築在雲上的奇蹟之城", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "star_rocket", name: "逐星火箭", archetype: .rocket, rarity: .ed4Wonder,
+            primaryHex: "#F8FAFC", secondaryHex: "#EF476F", accentHex: "#4CC9F0",
+            unlockHint: "奇蹟級開箱或保底必出", subtitle: "倒數完成，載著你省下的時間飛向星空", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "snow_globe", name: "雪景水晶球", archetype: .snowGlobe, rarity: .ed4Wonder,
+            primaryHex: "#BDE7F5", secondaryHex: "#8D5B4C", accentHex: "#FFD166",
+            unlockHint: "奇蹟級開箱或保底必出", subtitle: "水晶球裡永遠下著雪，小屋的燈永遠亮著", isConditionalEasterEgg: false
+        ),
+        IsleBuildingDefinition(
+            key: "golden_galleon", name: "黃金遠航帆船", archetype: .sailingShip, rarity: .ed4Wonder,
+            primaryHex: "#9C6644", secondaryHex: "#FFF1DC", accentHex: "#FFC300",
+            unlockHint: "奇蹟級開箱或保底必出", subtitle: "揚起金色船帆，航向沒有通知的海", isConditionalEasterEgg: false
+        ),
+
+        // Conditional Easter Eggs & High-Tier Wonders (16)
         IsleBuildingDefinition(
             key: "midnight_ramen_stall", name: "深夜大拇指拉麵攤", archetype: .ramenStall, rarity: .ed3Landmark,
             primaryHex: "#A0663E", secondaryHex: "#E11D48", accentHex: "#FACC15",
@@ -253,7 +351,7 @@ public enum IsleBuildingCatalog {
         IsleBuildingDefinition(
             key: "polar_observatory", name: "極地碎冰觀測站", archetype: .observatory, rarity: .ed4Wonder,
             primaryHex: "#F0F9FF", secondaryHex: "#0284C7", accentHex: "#67E8F9",
-            unlockHint: "保底奇蹟或累計 10 小時專注", subtitle: "銀藍極光穹頂下的極地科學哨站", isConditionalEasterEgg: true
+            unlockHint: "保底奇蹟或累計 10 小時專注", subtitle: "銀藍極光穹頂下的極地科學哨站", isConditionalEasterEgg: true, canDropRandomly: true
         ),
         IsleBuildingDefinition(
             key: "emerald_greenhouse", name: "雲端植物玻璃溫室", archetype: .glassLibrary, rarity: .ed2Craft,
@@ -273,7 +371,37 @@ public enum IsleBuildingCatalog {
         IsleBuildingDefinition(
             key: "crown_aurora_monument", name: "極光紀律方尖碑", archetype: .goldenMonument, rarity: .ed4Wonder,
             primaryHex: "#334155", secondaryHex: "#38BDF8", accentHex: "#FACC15",
-            unlockHint: "累計開工達 20 場或保底神物", subtitle: "深岩基座托起流光溢彩的雙色紀律方尖碑", isConditionalEasterEgg: true
+            unlockHint: "累計開工達 20 場或保底神物", subtitle: "深岩基座托起流光溢彩的雙色紀律方尖碑", isConditionalEasterEgg: true, canDropRandomly: true
+        ),
+        IsleBuildingDefinition(
+            key: "century_clock_tower", name: "百場紀念鐘樓", archetype: .clockTower, rarity: .ed4Wonder,
+            primaryHex: "#F8F4E3", secondaryHex: "#B8860B", accentHex: "#FFD700",
+            unlockHint: "累計完成 100 場開工", subtitle: "鑲金鐘面記錄著第一百次說到做到", isConditionalEasterEgg: true
+        ),
+        IsleBuildingDefinition(
+            key: "moonlit_pagoda", name: "月下琉璃塔", archetype: .pagoda, rarity: .ed4Wonder,
+            primaryHex: "#CFE8EF", secondaryHex: "#1F6F78", accentHex: "#B8F2E6",
+            unlockHint: "連勝 14 天且沒有未修復的廢墟", subtitle: "琉璃瓦映著月光，整座塔像會呼吸", isConditionalEasterEgg: true
+        ),
+        IsleBuildingDefinition(
+            key: "phoenix_treehouse", name: "浴火重生樹屋", archetype: .treehouse, rarity: .ed3Landmark,
+            primaryHex: "#A0522D", secondaryHex: "#F77F00", accentHex: "#FCBF49",
+            unlockHint: "累計重建 10 棟廢墟", subtitle: "金紅色的樹冠，獻給每一次重新站起來", isConditionalEasterEgg: true
+        ),
+        IsleBuildingDefinition(
+            key: "night_express_tram", name: "長途夜行列車", archetype: .tram, rarity: .ed3Landmark,
+            primaryHex: "#2B2D5B", secondaryHex: "#7B2CBF", accentHex: "#FFD166",
+            unlockHint: "單場專注 ≥ 90 分鐘", subtitle: "窗裡亮著暖燈，一路開到黎明", isConditionalEasterEgg: true
+        ),
+        IsleBuildingDefinition(
+            key: "first_light_shrine", name: "初日金鳥居", archetype: .shrine, rarity: .ed3Landmark,
+            primaryHex: "#FFF1DC", secondaryHex: "#E09F3E", accentHex: "#FFF3B0",
+            unlockHint: "清晨 04:00–06:00 完成 1 場開工", subtitle: "第一道光穿過金色鳥居，剛好照在你身上", isConditionalEasterEgg: true
+        ),
+        IsleBuildingDefinition(
+            key: "weekend_rainbow_balloon", name: "週末彩虹氣球", archetype: .hotAirBalloon, rarity: .ed2Craft,
+            primaryHex: "#FFE66D", secondaryHex: "#4ECDC4", accentHex: "#FF6B6B",
+            unlockHint: "週六或週日單日完成 2 場開工", subtitle: "假日也守住專注的人，才看得到的彩虹", isConditionalEasterEgg: true
         ),
     ]
 

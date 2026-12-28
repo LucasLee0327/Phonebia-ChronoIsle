@@ -99,12 +99,15 @@ public struct IsleScene25DView: UIViewRepresentable {
 }
 
 public final class ChronoIsle25DScene: SKScene {
-    private let tileW: CGFloat = 66
-    private let tileH: CGFloat = 33
+    private static let tileW = CGFloat(IsleMiniatureRenderer.tileHalfWidth) * 2
+    private static let tileH = CGFloat(IsleMiniatureRenderer.tileHalfHeight) * 2
+    private let seaLayer = SKNode()
     private let islandLayer = SKNode()
     private let buildingLayer = SKNode()
+    private let skyLayer = SKNode()
     private var tileShapes: [String: SKShapeNode] = [:]
-    private var currentSignature: String = ""
+    private var placed: [IsleBuildingInstance] = []
+    private var placedNodes: [UUID: (look: String, x: Int, y: Int, node: SKNode)] = [:]
     private var lastTime: ResolvedTimeOfDay?
     private let camNode = SKCameraNode()
 
@@ -113,22 +116,40 @@ public final class ChronoIsle25DScene: SKScene {
 
     public override func didMove(to view: SKView) {
         anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        // 場景可能在切換分頁時重新掛上；重複 addChild 會直接當掉
+        guard camNode.parent == nil else { return }
         camera = camNode
-        camNode.position = CGPoint(x: 0, y: -12)
-        camNode.setScale(1.12)
-        addChild(camNode)
-        addChild(islandLayer)
-        addChild(buildingLayer)
+        camNode.position = CGPoint(x: 0, y: 8)
+        camNode.setScale(1.18)
+        for node in [camNode, seaLayer, islandLayer, buildingLayer, skyLayer] { addChild(node) }
     }
 
-    private func isoPoint(gx: Int, gy: Int) -> CGPoint {
-        let cx = CGFloat(gx - 2)
-        let cy = CGFloat(gy - 2)
-        return CGPoint(
-            x: (cx - cy) * (tileW * 0.5),
-            y: -(cx + cy) * (tileH * 0.5)
-        )
+    static func isoPoint(gx: Int, gy: Int) -> CGPoint {
+        let cx = CGFloat(gx - 2), cy = CGFloat(gy - 2)
+        return CGPoint(x: (cx - cy) * tileW / 2, y: -(cx + cy) * tileH / 2)
     }
+
+    /// 場景座標換回地塊；落在島外回傳 nil。
+    static func tile(at point: CGPoint) -> (x: Int, y: Int)? {
+        let a = point.x / (tileW / 2), b = -point.y / (tileH / 2)
+        let gx = Int(((a + b) / 2 + 2.5).rounded(.down)), gy = Int(((b - a) / 2 + 2.5).rounded(.down))
+        let range = 0..<IsleBuildingCatalog.gridSize
+        return range.contains(gx) && range.contains(gy) ? (gx, gy) : nil
+    }
+
+    /// 前排優先，而且要真的點在建築的像素上，後排露出來的部分才點得到。
+    static func building(at point: CGPoint, in buildings: [IsleBuildingInstance], time: ResolvedTimeOfDay) -> UUID? {
+        buildings
+            .sorted { ($0.gridX + $0.gridY, $0.gridX) > ($1.gridX + $1.gridY, $1.gridX) }
+            .first {
+                let base = isoPoint(gx: $0.gridX, gy: $0.gridY)
+                return IsleMiniatureCache.shared.isSolid(
+                    CGPoint(x: point.x - base.x, y: point.y - base.y), instance: $0, time: time
+                )
+            }?.id
+    }
+
+    static func depth(gx: Int, gy: Int) -> CGFloat { CGFloat((gx + gy) * 100 + gx * 4 + 20) }
 
     public func configure(
         buildings: [IsleBuildingInstance],
@@ -141,6 +162,7 @@ public final class ChronoIsle25DScene: SKScene {
             lastTime = timeOfDay
             rebuildBase(timeOfDay: timeOfDay)
         }
+        placed = buildings
 
         // Tile selection & move destination highlights
         let occupied = Set(buildings.map { "\($0.gridX),\($0.gridY)" })
@@ -149,145 +171,339 @@ public final class ChronoIsle25DScene: SKScene {
                 let key = "\(gx),\(gy)"
                 guard let shape = tileShapes[key] else { continue }
                 if moveSourceID != nil && !occupied.contains(key) {
-                    shape.strokeColor = UIColor(red: 0.98, green: 0.80, blue: 0.08, alpha: 0.95)
-                    shape.lineWidth = 2.0
+                    mark(shape, UIColor(red: 1.0, green: 0.86, blue: 0.20, alpha: 1), fill: 0.30, line: 1.8)
                 } else if let sel = selectedTile, sel.x == gx && sel.y == gy {
-                    shape.strokeColor = UIColor(red: 0.98, green: 0.80, blue: 0.08, alpha: 1.0)
-                    shape.lineWidth = 2.6
+                    mark(shape, UIColor(red: 1.0, green: 0.86, blue: 0.20, alpha: 1), fill: 0.34, line: 2.4)
                 } else if let selID = selectedBuildingID,
                           buildings.contains(where: { $0.id == selID && $0.gridX == gx && $0.gridY == gy }) {
-                    shape.strokeColor = UIColor(red: 0.96, green: 0.62, blue: 0.04, alpha: 1.0)
-                    shape.lineWidth = 2.6
+                    mark(shape, UIColor(red: 1.0, green: 0.68, blue: 0.14, alpha: 1), fill: 0.34, line: 2.4)
                 } else {
-                    shape.strokeColor = UIColor.white.withAlphaComponent(0.18)
-                    shape.lineWidth = 0.8
+                    shape.isHidden = true
                 }
             }
         }
+        syncBuildings(buildings, timeOfDay: timeOfDay)
+    }
 
-        let sig = "\(timeOfDay.rawValue)|" + buildings.map {
-            "\($0.id.uuidString):\($0.buildingKey):\($0.gridX),\($0.gridY):\($0.isGiftBox):\($0.isRuined)"
-        }.joined(separator: ";")
-        guard sig != currentSignature else { return }
-        currentSignature = sig
+    private func mark(_ shape: SKShapeNode, _ color: UIColor, fill: CGFloat, line: CGFloat) {
+        shape.isHidden = false
+        shape.fillColor = color.withAlphaComponent(fill)
+        shape.strokeColor = color
+        shape.lineWidth = line
+    }
 
-        buildingLayer.removeAllChildren()
+    private func syncBuildings(_ buildings: [IsleBuildingInstance], timeOfDay: ResolvedTimeOfDay) {
+        let firstLoad = placedNodes.isEmpty
+        let alive = Set(buildings.map(\.id))
+        for (id, entry) in placedNodes where !alive.contains(id) {
+            entry.node.removeFromParent()
+            placedNodes[id] = nil
+        }
         for item in buildings {
+            let look = IsleMiniatureCache.artKey(for: item, time: timeOfDay)
+            let spot = Self.isoPoint(gx: item.gridX, gy: item.gridY)
+            let z = Self.depth(gx: item.gridX, gy: item.gridY)
+            let previous = placedNodes[item.id]
+            if let old = previous, old.look == look {
+                if old.x != item.gridX || old.y != item.gridY {
+                    let rise = SKAction.move(to: CGPoint(x: spot.x, y: spot.y + 34), duration: 0.30)
+                    rise.timingMode = .easeInEaseOut
+                    let land = SKAction.move(to: spot, duration: 0.16)
+                    land.timingMode = .easeIn
+                    old.node.zPosition = z
+                    old.node.run(.sequence([rise, land]))
+                    placedNodes[item.id] = (look, item.gridX, item.gridY, old.node)
+                }
+                continue
+            }
+            previous?.node.removeFromParent()
             let node = Isle25DBuildingFactory.makeNode(for: item, timeOfDay: timeOfDay)
-            node.position = isoPoint(gx: item.gridX, gy: item.gridY)
-            // Strict top-down monotonic depth sorting so adjacent buildings never overlap/破圖
-            node.zPosition = CGFloat((item.gridX + item.gridY) * 100 + 20)
+            node.position = spot
+            node.zPosition = z
             buildingLayer.addChild(node)
+            placedNodes[item.id] = (look, item.gridX, item.gridY, node)
+            let stem = { (key: String) in key.lastIndex(of: "|").map { String(key[..<$0]) } ?? key }
+            if !firstLoad, previous.map({ stem($0.look) != stem(look) }) ?? true {
+                node.setScale(0.2)
+                let grow = SKAction.scale(to: 1.14, duration: 0.22)
+                grow.timingMode = .easeOut
+                node.run(.sequence([grow, .scale(to: 1, duration: 0.16)]))
+            }
         }
     }
 
+    // MARK: - Sea, island and ambience
+
     private func rebuildBase(timeOfDay: ResolvedTimeOfDay) {
-        islandLayer.removeAllChildren()
+        for layer in [seaLayer, islandLayer, skyLayer] { layer.removeAllChildren() }
         tileShapes.removeAll()
+        seaLayer.zPosition = -1000
+        skyLayer.zPosition = 2000
 
         switch timeOfDay {
-        case .dawn: backgroundColor = UIColor(red: 0.16, green: 0.24, blue: 0.39, alpha: 1.0)
-        case .day: backgroundColor = UIColor(red: 0.05, green: 0.31, blue: 0.48, alpha: 1.0)
-        case .dusk: backgroundColor = UIColor(red: 0.14, green: 0.16, blue: 0.30, alpha: 1.0)
-        case .night: backgroundColor = UIColor(red: 0.05, green: 0.11, blue: 0.18, alpha: 1.0)
+        case .dawn: backgroundColor = UIColor(red: 0.36, green: 0.52, blue: 0.68, alpha: 1.0)
+        case .day: backgroundColor = UIColor(red: 0.13, green: 0.52, blue: 0.72, alpha: 1.0)
+        case .dusk: backgroundColor = UIColor(red: 0.30, green: 0.28, blue: 0.50, alpha: 1.0)
+        case .night: backgroundColor = UIColor(red: 0.06, green: 0.13, blue: 0.26, alpha: 1.0)
         }
+        addSea(timeOfDay)
+        addIsland(timeOfDay)
+        addSkyLife(timeOfDay)
 
-        // Animated shoreline foam ring
-        let foam = makeIsoDiamond(width: tileW * 5.65, height: tileH * 5.65)
-        foam.fillColor = UIColor(red: 0.88, green: 0.95, blue: 1.0, alpha: 0.20)
-        foam.strokeColor = .clear
-        foam.position = CGPoint(x: 0, y: -18)
-        foam.zPosition = -900
-        foam.run(.repeatForever(.sequence([
-            .scale(to: 1.03, duration: 2.0),
-            .scale(to: 0.98, duration: 2.0)
-        ])))
-        islandLayer.addChild(foam)
-
-        // Sandy rim & cliff depth
-        let sand = makeIsoDiamond(width: tileW * 5.35, height: tileH * 5.35)
-        sand.fillColor = UIColor(red: 0.91, green: 0.82, blue: 0.63, alpha: 1.0)
-        sand.strokeColor = .clear
-        sand.position = CGPoint(x: 0, y: -16)
-        sand.zPosition = -700
-        islandLayer.addChild(sand)
-
-        // Bobbing miniature sailboat in bottom-right ocean
-        let boat = SKNode()
-        let hull = SKShapeNode(rectOf: CGSize(width: 24, height: 8), cornerRadius: 3)
-        hull.fillColor = UIColor(red: 0.96, green: 0.91, blue: 0.82, alpha: 1)
-        hull.strokeColor = .clear
-        boat.addChild(hull)
-        let sail = SKShapeNode(path: {
-            let p = CGMutablePath()
-            p.move(to: CGPoint(x: -2, y: 4))
-            p.addLine(to: CGPoint(x: -2, y: 24))
-            p.addLine(to: CGPoint(x: 12, y: 5))
-            p.closeSubpath()
-            return p
-        }())
-        sail.fillColor = .white
-        sail.strokeColor = .clear
-        boat.addChild(sail)
-        boat.position = CGPoint(x: 118, y: -96)
-        boat.zPosition = -450
-        boat.run(.repeatForever(.sequence([
-            .moveBy(x: 8, y: 3, duration: 2.2),
-            .moveBy(x: -8, y: -3, duration: 2.2)
-        ])))
-        islandLayer.addChild(boat)
-
-        // Grass tiles
-        let (grassA, grassB) = grassColors(for: timeOfDay)
         for gx in 0..<IsleBuildingCatalog.gridSize {
             for gy in 0..<IsleBuildingCatalog.gridSize {
-                let p = isoPoint(gx: gx, gy: gy)
-                let tile = makeIsoDiamond(width: tileW - 1.5, height: tileH - 1.0)
-                tile.name = "tile_\(gx)_\(gy)"
-                tile.fillColor = (gx + gy) % 2 == 0 ? grassA : grassB
-                tile.strokeColor = UIColor.white.withAlphaComponent(0.18)
-                tile.lineWidth = 0.8
-                tile.position = p
-                tile.zPosition = CGFloat((gx + gy) * 100)
+                let tile = makeIsoDiamond(width: Self.tileW - 3, height: Self.tileH - 1.5)
+                tile.position = Self.isoPoint(gx: gx, gy: gy)
+                tile.zPosition = -20
+                tile.isHidden = true
                 islandLayer.addChild(tile)
                 tileShapes["\(gx),\(gy)"] = tile
             }
         }
+        addIslanders()
+    }
 
-        // Tiny strolling glowing islanders
-        let colors: [UIColor] = [
-            UIColor(red: 0.99, green: 0.94, blue: 0.54, alpha: 1),
-            UIColor(red: 0.98, green: 0.66, blue: 0.83, alpha: 1),
-            UIColor(red: 0.49, green: 0.83, blue: 0.99, alpha: 1),
+    private func addSea(_ time: ResolvedTimeOfDay) {
+        let dot = SKTexture(image: Isle3DBuildingFactory.softDotImage)
+        // 中央較亮、外圍較深，海才有深淺
+        let shoal = SKSpriteNode(texture: dot, size: CGSize(width: 760, height: 470))
+        shoal.color = time == .night ? UIColor(red: 0.16, green: 0.36, blue: 0.56, alpha: 1)
+            : time == .day ? UIColor(red: 0.30, green: 0.80, blue: 0.88, alpha: 1)
+            : time == .dawn ? UIColor(red: 0.98, green: 0.74, blue: 0.68, alpha: 1)
+            : UIColor(red: 0.96, green: 0.56, blue: 0.46, alpha: 1)
+        shoal.colorBlendFactor = 1
+        shoal.alpha = time == .day || time == .night ? 0.75 : 0.55
+        shoal.zPosition = -5
+        seaLayer.addChild(shoal)
+
+        // 粼粼波光
+        let glint = time == .night ? UIColor(red: 0.62, green: 0.80, blue: 1, alpha: 1) : UIColor(white: 1, alpha: 1)
+        for i in 0..<34 {
+            let x = (CGFloat(IsleScenery.noise(i, 11)) - 0.5) * 640
+            let y = (CGFloat(IsleScenery.noise(i, 12)) - 0.5) * 520
+            // 島的範圍內不畫，反正看不到
+            if abs(x) / 205 + abs(y) / 105 < 1 { continue }
+            let w = 9 + CGFloat(IsleScenery.noise(i, 13)) * 15
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: -w / 2, y: 0))
+            path.addQuadCurve(to: CGPoint(x: 0, y: 0), control: CGPoint(x: -w / 4, y: 3))
+            path.addQuadCurve(to: CGPoint(x: w / 2, y: 0), control: CGPoint(x: w / 4, y: 3))
+            let wave = SKShapeNode(path: path)
+            wave.strokeColor = glint
+            wave.fillColor = .clear
+            wave.lineWidth = 1.4
+            wave.lineCap = .round
+            wave.position = CGPoint(x: x, y: y)
+            wave.alpha = 0.10
+            wave.zPosition = 1
+            let peak = 0.28 + CGFloat(IsleScenery.noise(i, 14)) * 0.25
+            wave.run(.sequence([
+                .wait(forDuration: Double(IsleScenery.noise(i, 15)) * 3),
+                .repeatForever(.sequence([
+                    .group([.fadeAlpha(to: peak, duration: 1.7), .moveBy(x: 5, y: -1.5, duration: 1.7)]),
+                    .group([.fadeAlpha(to: 0.06, duration: 1.9), .moveBy(x: -5, y: 1.5, duration: 1.9)]),
+                ])),
+            ]))
+            seaLayer.addChild(wave)
+        }
+
+        // 一圈圈拍上岸的浪花
+        for i in 0..<2 {
+            let foam = SKShapeNode(path: shorePath(half: 3.42))
+            foam.fillColor = .clear
+            foam.strokeColor = UIColor.white.withAlphaComponent(time == .night ? 0.35 : 0.7)
+            foam.lineWidth = 1.6
+            foam.position = CGPoint(x: 0, y: -18)
+            foam.zPosition = 2
+            foam.alpha = 0
+            foam.setScale(1.12)
+            foam.run(.sequence([
+                .wait(forDuration: Double(i) * 2.2),
+                .repeatForever(.sequence([
+                    .group([.scale(to: 1.0, duration: 3.2), .fadeAlpha(to: 0.9, duration: 2.2)]),
+                    .fadeOut(withDuration: 0.9),
+                    .scale(to: 1.12, duration: 0.3),
+                ])),
+            ]))
+            seaLayer.addChild(foam)
+        }
+
+        let boats: [(CGPoint, String, CGFloat, CGFloat)] = [
+            (CGPoint(x: 150, y: -112), "#F87171", 0.95, 14), (CGPoint(x: -176, y: 116), "#FDE68A", 0.7, -12), (CGPoint(x: 196, y: 128), "#A5B4FC", 0.6, 10),
         ]
-        for (idx, col) in colors.enumerated() {
-            let dot = SKShapeNode(circleOfRadius: 3.2)
-            dot.fillColor = col
-            dot.strokeColor = UIColor.black.withAlphaComponent(0.35)
-            dot.lineWidth = 0.6
-            dot.position = isoPoint(gx: idx + 1, gy: (idx * 2) % 4)
-            dot.zPosition = 450
-            dot.run(.repeatForever(.sequence([
-                .moveBy(x: 24, y: -12, duration: 2.6),
-                .moveBy(x: -24, y: -12, duration: 2.6),
-                .moveBy(x: -24, y: 12, duration: 2.6),
-                .moveBy(x: 24, y: 12, duration: 2.6),
-            ])))
-            islandLayer.addChild(dot)
+        let frame = IsleMiniatureRenderer.Frame.building
+        for (index, spec) in boats.enumerated() {
+            guard let image = IsleMiniatureCache.shared.sailboat(sail: spec.1, time: time) else { continue }
+            let boat = SKSpriteNode(texture: SKTexture(image: image), size: CGSize(width: CGFloat(frame.width), height: CGFloat(frame.height)))
+            boat.anchorPoint = CGPoint(x: 0.5, y: CGFloat(frame.below / frame.height))
+            boat.position = spec.0
+            boat.setScale(spec.2)
+            boat.zPosition = 4
+            let sail = SKAction.moveBy(x: spec.3, y: -spec.3 / 2, duration: 5 + Double(index))
+            sail.timingMode = .easeInEaseOut
+            let back = SKAction.moveBy(x: -spec.3, y: spec.3 / 2, duration: 5 + Double(index))
+            back.timingMode = .easeInEaseOut
+            boat.run(.repeatForever(.sequence([sail, back])))
+            let lean = SKAction.rotate(toAngle: 0.05, duration: 1.4)
+            lean.timingMode = .easeInEaseOut
+            let leanBack = SKAction.rotate(toAngle: -0.05, duration: 1.4)
+            leanBack.timingMode = .easeInEaseOut
+            boat.run(.repeatForever(.sequence([lean, leanBack])))
+            seaLayer.addChild(boat)
         }
     }
 
-    private func grassColors(for time: ResolvedTimeOfDay) -> (UIColor, UIColor) {
-        switch time {
-        case .dawn:
-            return (UIColor(red: 0.47, green: 0.80, blue: 0.62, alpha: 1), UIColor(red: 0.41, green: 0.74, blue: 0.57, alpha: 1))
-        case .day:
-            return (UIColor(red: 0.45, green: 0.78, blue: 0.62, alpha: 1), UIColor(red: 0.38, green: 0.72, blue: 0.56, alpha: 1))
-        case .dusk:
-            return (UIColor(red: 0.38, green: 0.66, blue: 0.50, alpha: 1), UIColor(red: 0.33, green: 0.60, blue: 0.45, alpha: 1))
-        case .night:
-            return (UIColor(red: 0.19, green: 0.43, blue: 0.41, alpha: 1), UIColor(red: 0.16, green: 0.38, blue: 0.36, alpha: 1))
+    private func addIsland(_ time: ResolvedTimeOfDay) {
+        let frame = IsleMiniatureCache.islandFrame
+        let island = SKSpriteNode()
+        island.size = CGSize(width: CGFloat(frame.width), height: CGFloat(frame.height))
+        island.anchorPoint = CGPoint(x: 0.5, y: CGFloat(frame.below / frame.height))
+        island.zPosition = -100
+        islandLayer.addChild(island)
+        if let ready = IsleMiniatureCache.shared.cachedSeaIsland(time: time) {
+            island.texture = SKTexture(image: ready)
+            return
         }
+        // 第一次要算零點幾秒，先放簡單底色，算好再淡入，不卡住畫面
+        let sand = SKShapeNode(path: shorePath(half: 3.3))
+        let dim: CGFloat = time == .night ? 0.42 : time == .day ? 1 : 0.8
+        sand.fillColor = UIColor(red: 0.91 * dim, green: 0.82 * dim, blue: 0.70 * dim, alpha: 1)
+        sand.strokeColor = .clear
+        sand.position = CGPoint(x: 0, y: -16)
+        sand.zPosition = -300
+        let lawn = makeIsoDiamond(width: Self.tileW * 5.4, height: Self.tileH * 5.4)
+        lawn.fillColor = UIColor(red: 0.42 * dim, green: 0.70 * dim, blue: 0.48 * dim, alpha: 1)
+        lawn.strokeColor = .clear
+        lawn.zPosition = -299
+        islandLayer.addChild(sand)
+        islandLayer.addChild(lawn)
+        island.alpha = 0
+        Task { @MainActor [weak island, weak sand, weak lawn] in
+            let image = await Task.detached(priority: .userInitiated) {
+                IsleMiniatureCache.shared.seaIsland(time: time)
+            }.value
+            guard let island, let image else { return }
+            island.texture = SKTexture(image: image)
+            island.run(.fadeIn(withDuration: 0.25)) {
+                sand?.removeFromParent()
+                lawn?.removeFromParent()
+            }
+        }
+    }
+
+    private func addSkyLife(_ time: ResolvedTimeOfDay) {
+        let dot = SKTexture(image: Isle3DBuildingFactory.softDotImage)
+        if time == .night {
+            for i in 0..<12 {
+                let fly = SKSpriteNode(texture: dot, size: CGSize(width: 6, height: 6))
+                fly.color = UIColor(red: 1, green: 0.93, blue: 0.55, alpha: 1)
+                fly.colorBlendFactor = 1
+                fly.blendMode = .add
+                fly.position = CGPoint(x: (CGFloat(IsleScenery.noise(i, 31)) - 0.5) * 280, y: (CGFloat(IsleScenery.noise(i, 32)) - 0.4) * 130)
+                fly.alpha = 0
+                let dx = (CGFloat(IsleScenery.noise(i, 33)) - 0.5) * 34, dy = 6 + CGFloat(IsleScenery.noise(i, 34)) * 14
+                fly.run(.sequence([
+                    .wait(forDuration: Double(IsleScenery.noise(i, 35)) * 4),
+                    .repeatForever(.sequence([
+                        .group([.fadeAlpha(to: 0.9, duration: 1.4), .moveBy(x: dx, y: dy, duration: 1.4)]),
+                        .group([.fadeAlpha(to: 0.05, duration: 1.8), .moveBy(x: -dx, y: -dy, duration: 1.8)]),
+                    ])),
+                ]))
+                skyLayer.addChild(fly)
+            }
+            return
+        }
+        // 雲影慢慢滑過島面
+        for i in 0..<2 {
+            let shade = SKSpriteNode(texture: dot, size: CGSize(width: 190, height: 84))
+            shade.color = UIColor(red: 0.03, green: 0.10, blue: 0.22, alpha: 1)
+            shade.colorBlendFactor = 1
+            shade.alpha = 0.20
+            shade.position = CGPoint(x: -360 - CGFloat(i) * 300, y: 70 - CGFloat(i) * 90)
+            shade.run(.repeatForever(.sequence([
+                .moveBy(x: 760, y: -60, duration: 34 + Double(i) * 6),
+                .moveBy(x: -760, y: 60, duration: 0),
+            ])))
+            skyLayer.addChild(shade)
+        }
+        for i in 0..<3 {
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: -6, y: 2.5))
+            path.addQuadCurve(to: CGPoint(x: 0, y: 0), control: CGPoint(x: -3, y: 4))
+            path.addQuadCurve(to: CGPoint(x: 6, y: 2.5), control: CGPoint(x: 3, y: 4))
+            let gull = SKShapeNode(path: path)
+            gull.strokeColor = UIColor(white: 1, alpha: 0.92)
+            gull.fillColor = .clear
+            gull.lineWidth = 1.7
+            gull.lineCap = .round
+            gull.position = CGPoint(x: -150 + CGFloat(i) * 24, y: 142 + CGFloat(i % 2) * 14)
+            gull.run(.repeatForever(.sequence([.scaleX(to: 1, y: 0.35, duration: 0.42), .scaleX(to: 1, y: 1, duration: 0.42)])))
+            let out = SKAction.moveBy(x: 270, y: 16, duration: 15 + Double(i))
+            out.timingMode = .easeInEaseOut
+            let home = SKAction.moveBy(x: -270, y: -16, duration: 15 + Double(i))
+            home.timingMode = .easeInEaseOut
+            gull.run(.repeatForever(.sequence([out, home])))
+            skyLayer.addChild(gull)
+        }
+    }
+
+    /// 島民沿著草地外緣散步；後方兩邊走在建築後面，前方兩邊走在前面，不會穿牆。
+    private func addIslanders() {
+        let r: CGFloat = 2.62
+        let back = CGPoint(x: 0, y: r * Self.tileH), right = CGPoint(x: r * Self.tileW, y: 0)
+        let front = CGPoint(x: 0, y: -r * Self.tileH), left = CGPoint(x: -r * Self.tileW, y: 0)
+        let route = [(back, CGFloat(-10)), (right, CGFloat(1500)), (front, CGFloat(1500)), (left, CGFloat(-10))]
+        let outfits: [UIColor] = [
+            UIColor(red: 0.98, green: 0.75, blue: 0.25, alpha: 1),
+            UIColor(red: 0.95, green: 0.50, blue: 0.62, alpha: 1),
+            UIColor(red: 0.36, green: 0.66, blue: 0.94, alpha: 1),
+        ]
+        for (index, outfit) in outfits.enumerated() {
+            let walker = SKNode()
+            let shadow = SKShapeNode(ellipseOf: CGSize(width: 7, height: 3))
+            shadow.fillColor = UIColor(white: 0, alpha: 0.25)
+            shadow.strokeColor = .clear
+            walker.addChild(shadow)
+            let figure = SKNode()
+            let body = SKShapeNode(rectOf: CGSize(width: 5, height: 6.5), cornerRadius: 2.2)
+            body.fillColor = outfit
+            body.strokeColor = .clear
+            body.position = CGPoint(x: 0, y: 4)
+            let head = SKShapeNode(circleOfRadius: 2.5)
+            head.fillColor = UIColor(red: 0.99, green: 0.86, blue: 0.74, alpha: 1)
+            head.strokeColor = .clear
+            head.position = CGPoint(x: 0, y: 9)
+            head.zPosition = 0.1
+            figure.addChild(body)
+            figure.addChild(head)
+            figure.zPosition = 0.1
+            figure.run(.repeatForever(.sequence([.moveBy(x: 0, y: 1.6, duration: 0.22), .moveBy(x: 0, y: -1.6, duration: 0.22)])))
+            walker.addChild(figure)
+
+            // 從不同角落出發
+            walker.position = route[index].0
+            walker.zPosition = route[index].1
+            var steps: [SKAction] = []
+            for leg in 1...4 {
+                let from = route[(index + leg - 1) % 4], to = route[(index + leg) % 4]
+                // 只有「右→前→左」兩段在前面
+                let z: CGFloat = from.1 > 0 && (to.0 == front || from.0 == front) ? 1500 : -10
+                steps.append(.run { [weak walker] in walker?.zPosition = z })
+                steps.append(.move(to: to.0, duration: 15 + Double(index) * 2))
+            }
+            walker.run(.repeatForever(.sequence(steps)))
+            islandLayer.addChild(walker)
+        }
+    }
+
+    private func shorePath(half: Float) -> CGPath {
+        let path = CGMutablePath()
+        for i in 0..<48 {
+            let p = Isle25DBuildingFactory.project(IsleScenery.outline(Float(i) / 48 * 2 * .pi, half: half, power: 4.4))
+            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+        }
+        path.closeSubpath()
+        return path
     }
 
     private func makeIsoDiamond(width: CGFloat, height: CGFloat) -> SKShapeNode {
@@ -304,27 +520,17 @@ public final class ChronoIsle25DScene: SKScene {
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = touches.first else { return }
-        let loc = touch.location(in: self)
-        let tappedNodes = nodes(at: loc).sorted { $0.zPosition > $1.zPosition }
+        handleTap(at: touch.location(in: self))
+    }
 
-        for node in tappedNodes {
-            var cur: SKNode? = node
-            while let n = cur {
-                if let name = n.name {
-                    if name.hasPrefix("building_"),
-                       let id = UUID(uuidString: String(name.dropFirst("building_".count))) {
-                        onSelectBuilding?(id)
-                        return
-                    }
-                    if name.hasPrefix("tile_") {
-                        let parts = name.split(separator: "_")
-                        if parts.count == 3, let gx = Int(parts[1]), let gy = Int(parts[2]) {
-                            onSelectTile?(gx, gy)
-                            return
-                        }
-                    }
-                }
-                cur = n.parent
+    func handleTap(at point: CGPoint) {
+        if let id = Self.building(at: point, in: placed, time: lastTime ?? .day) {
+            onSelectBuilding?(id)
+        } else if let tile = Self.tile(at: point) {
+            if let standing = placed.first(where: { $0.gridX == tile.x && $0.gridY == tile.y }) {
+                onSelectBuilding?(standing.id)
+            } else {
+                onSelectTile?(tile.x, tile.y)
             }
         }
     }
