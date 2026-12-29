@@ -200,7 +200,7 @@ public final class ChronoIsle25DScene: SKScene {
             center = CGPoint(x: plotBounds.midX, y: plotBounds.midY)
             scale = overviewScale
         }
-        let target = CGPoint(x: center.x, y: center.y + 8)
+        let target = CGPoint(x: center.x, y: center.y + 8 - stage.lift * scale)
         // 雲影、海鷗與螢火蟲跟著目前看的地方
         skyLayer.position = center
         stopCameraMove()
@@ -348,8 +348,8 @@ public final class ChronoIsle25DScene: SKScene {
 
         // 粼粼波光
         let glint = time == .night ? UIColor(red: 0.62, green: 0.80, blue: 1, alpha: 1) : UIColor(white: 1, alpha: 1)
-        let bounds = plotBounds.insetBy(dx: -320, dy: -260)
-        for i in 0..<min(120, 34 * lands.count) {
+        let bounds = plotBounds.insetBy(dx: -320, dy: -560)
+        for i in 0..<min(160, 60 * lands.count) {
             let x = bounds.minX + CGFloat(IsleScenery.noise(i, 11)) * bounds.width
             let y = bounds.minY + CGFloat(IsleScenery.noise(i, 12)) * bounds.height
             // 島的範圍內不畫，反正看不到

@@ -35,13 +35,13 @@ public struct ChronoIsleHomeView: View {
 
     public var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    rendererAndTimeBar
-                    islandHeroStage
+            GeometryReader { geo in
+                VStack(spacing: 10) {
+                    statusRow
+                    Spacer(minLength: 0)
                     if let toast = store.statusBannerMessage {
                         toastStrip(toast)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                             .task(id: toast) {
                                 // 訊息自動淡出；計時中途換了新訊息，這個 task 會被取消重算
                                 try? await Task.sleep(for: .seconds(6))
@@ -49,17 +49,15 @@ public struct ChronoIsleHomeView: View {
                                 withAnimation { dismissToast(toast) }
                             }
                     }
-                    StarterStepsCard()
-                    buildTimerCard
-                    SocialAccessCard(now: now)
-                    todayMetricsStrip
+                    if !router.isHomePanelOpen { stageControls }
+                    panel(maxHeight: geo.size.height * 0.68)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 18)
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .padding(.bottom, 10)
             }
-            .isleScrollEdgeSafe()
-            .background(IsleTheme.deepOceanSlate.ignoresSafeArea())
+            .background { scenery.ignoresSafeArea() }
+            .isleBarsOverScenery()
             .navigationTitle("今日島嶼")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -134,11 +132,54 @@ public struct ChronoIsleHomeView: View {
         }
     }
 
-    // MARK: - Style A / B Switcher & Time-of-Day
+    // MARK: - 滿版風景
 
-    private var rendererAndTimeBar: some View {
-        HStack(spacing: 8) {
-            Picker("渲染引擎", selection: Binding(
+    /// 島嶼鋪滿整頁，延伸到狀態列與分頁列後面；其他東西都浮在上面。
+    private var scenery: some View {
+        let world = store.state.isleWorld
+        return IsleStageView(
+            style: world.rendererStyle,
+            stage: IsleStage(
+                world: world,
+                timeOfDay: resolvedTime,
+                focus: focus,
+                selectedBuildingID: selectedBuildingID,
+                selectedTile: selectedTile,
+                lift: 40
+            ),
+            onSelectBuilding: handleBuildingTap,
+            onSelectTile: handleTileTap
+        )
+        .overlay(alignment: .top) {
+            // 天空再亮，標題與圖示也看得清楚
+            LinearGradient(colors: [IsleTheme.deepOceanSlate.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 170)
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// 左邊是島上的數字，右邊換畫風與時段。
+    private var statusRow: some View {
+        let world = store.state.isleWorld
+        let gifts = world.unopenedGifts.count
+        let ruins = world.ruinedBuildings.count
+        return HStack(spacing: 6) {
+            pillBadge("\(world.placedBuildings.count)/\(world.capacity) 棟", color: IsleTheme.islandMint)
+            if gifts > 0 {
+                pillBadge("🎁 待拆 \(gifts)", color: IsleTheme.dawnAmber)
+            }
+            if ruins > 0 {
+                pillBadge("🔥 廢墟 \(ruins)", color: IsleTheme.breakingRed)
+            }
+            Spacer(minLength: 0)
+            styleMenu
+            timeMenu
+        }
+    }
+
+    private var styleMenu: some View {
+        Menu {
+            Picker("畫風", selection: Binding(
                 get: { store.state.isleWorld.rendererStyle },
                 set: {
                     HapticAlarmEngine.shared.playHardwareClick()
@@ -149,35 +190,30 @@ public struct ChronoIsleHomeView: View {
                     Label(style.shortTitle, systemImage: style.symbolName).tag(style)
                 }
             }
-            .pickerStyle(.segmented)
-
-            Menu {
-                ForEach(IsleTimeOfDay.allCases) { pref in
-                    Button {
-                        HapticAlarmEngine.shared.playHardwareClick()
-                        store.setTimeOfDayPreference(pref)
-                    } label: {
-                        if store.state.isleWorld.timeOfDayPreference == pref {
-                            Label(pref.label, systemImage: "checkmark")
-                        } else {
-                            Text(pref.label)
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: timeIcon)
-                    Text(store.state.isleWorld.timeOfDayPreference.label)
-                        .font(IsleTheme.display(12, weight: .semibold))
-                }
-                .foregroundStyle(IsleTheme.foamIvory)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(IsleTheme.elevatedDeck)
-                .clipShape(Capsule())
-                .overlay(Capsule().strokeBorder(IsleTheme.hairline, lineWidth: 0.7))
-            }
+        } label: {
+            Label(store.state.isleWorld.rendererStyle == .sky3D ? "3D" : "2.5D", systemImage: store.state.isleWorld.rendererStyle.symbolName)
+                .lineLimit(1)
+                .fixedSize()
+                .isleStageChip()
         }
+        .accessibilityLabel("切換畫風，目前是\(store.state.isleWorld.rendererStyle.shortTitle)")
+    }
+
+    private var timeMenu: some View {
+        Menu {
+            Picker("時段", selection: Binding(
+                get: { store.state.isleWorld.timeOfDayPreference },
+                set: {
+                    HapticAlarmEngine.shared.playHardwareClick()
+                    store.setTimeOfDayPreference($0)
+                }
+            )) {
+                ForEach(IsleTimeOfDay.allCases) { Text($0.label).tag($0) }
+            }
+        } label: {
+            Image(systemName: timeIcon).isleStageChip()
+        }
+        .accessibilityLabel("切換時段，目前是\(store.state.isleWorld.timeOfDayPreference.label)")
     }
 
     private var timeIcon: String {
@@ -189,59 +225,93 @@ public struct ChronoIsleHomeView: View {
         }
     }
 
-    // MARK: - Interactive Island Stage (3D SceneKit or 2.5D SpriteKit)
+    // MARK: - 下方面板
 
-    private var islandHeroStage: some View {
-        let world = store.state.isleWorld
-        let gifts = world.unopenedGifts.count
-        let ruins = world.ruinedBuildings.count
-
-        return ZStack(alignment: .topLeading) {
-            IsleStageView(
-                style: world.rendererStyle,
-                stage: IsleStage(
-                    world: world,
-                    timeOfDay: resolvedTime,
-                    focus: focus,
-                    selectedBuildingID: selectedBuildingID,
-                    selectedTile: selectedTile
-                ),
-                onSelectBuilding: handleBuildingTap,
-                onSelectTile: handleTileTap
-            )
-            .frame(height: 320)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(IsleTheme.hairline, lineWidth: 0.8)
-            )
-
-            // Top floating telemetry pills
-            HStack(spacing: 6) {
-                pillBadge("\(world.placedBuildings.count)/\(world.capacity) 棟", color: IsleTheme.islandMint)
-                if gifts > 0 {
-                    pillBadge("🎁 待拆 \(gifts)", color: IsleTheme.dawnAmber)
+    /// 平常只露出一行，風景才不會被蓋住；點一下或往上滑就拉開。
+    private func panel(maxHeight: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            panelHeader
+            if router.isHomePanelOpen {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        StarterStepsCard()
+                        buildTimerCard
+                        SocialAccessCard(now: now)
+                        todayMetricsStrip
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 14)
                 }
-                if ruins > 0 {
-                    pillBadge("🔥 廢墟 \(ruins)", color: IsleTheme.breakingRed)
-                }
-                Spacer()
-                Text(world.rendererStyle == .sky3D ? "拖曳旋轉俯視" : "拖曳平移海島")
-                    .font(IsleTheme.body(10, weight: .medium))
-                    .foregroundStyle(IsleTheme.foamIvory.opacity(0.88))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.black.opacity(0.45))
-                    .clipShape(Capsule())
+                .scrollDismissesKeyboard(.interactively)
+                .frame(height: max(120, maxHeight))
+                .transition(.opacity)
             }
-            .padding(12)
         }
-        .overlay(alignment: .bottom) { stageControls(world) }
+        .background(IsleTheme.deepOceanSlate.opacity(0.86))
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(IsleTheme.hairline, lineWidth: 0.8))
     }
 
-    /// 畫面底部：切換島嶼、擺設、擴建。
-    private func stageControls(_ world: IsleWorldState) -> some View {
-        HStack(spacing: 8) {
+    private var panelHeader: some View {
+        VStack(spacing: 8) {
+            Capsule()
+                .fill(IsleTheme.mistSecondary.opacity(0.6))
+                .frame(width: 36, height: 4)
+            HStack(spacing: 10) {
+                Image(systemName: "hammer.fill")
+                    .foregroundStyle(IsleTheme.dawnAmber)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(activeFocus.map { "施工中 · \($0.title)" } ?? "開始動工")
+                        .font(IsleTheme.display(15, weight: .bold))
+                        .foregroundStyle(IsleTheme.foamIvory)
+                    Text(panelHint)
+                        .font(IsleTheme.body(12))
+                        .foregroundStyle(IsleTheme.mistSecondary)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+                if let activeFocus {
+                    Text(formatTimer(activeFocus.remainingSeconds(at: now)))
+                        .font(IsleTheme.numeric(17, weight: .bold))
+                        .foregroundStyle(IsleTheme.dawnAmber)
+                }
+                Image(systemName: router.isHomePanelOpen ? "chevron.down" : "chevron.up")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(IsleTheme.mistSecondary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .contentShape(Rectangle())
+        .onTapGesture { setPanel(open: !router.isHomePanelOpen) }
+        .gesture(DragGesture(minimumDistance: 12).onEnded { drag in
+            if abs(drag.translation.height) > 24 { setPanel(open: drag.translation.height < 0) }
+        })
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(router.isHomePanelOpen ? "收起面板" : "打開面板")
+        .accessibilityAction { setPanel(open: !router.isHomePanelOpen) }
+    }
+
+    private var panelHint: String {
+        if activeFocus != nil { return "完工後會空投建築禮盒" }
+        if !store.state.isleWorld.buildings.contains(where: { !$0.isGiftBox }) { return "先點島上的禮物，拆開第一棟建築" }
+        if !store.hasAnyShortcutSetup { return "還沒設定自動攔截，點這裡看步驟" }
+        return "今日開工 \(RuleEngine.todayFocusMinutes(in: store.state, at: now)) 分鐘"
+    }
+
+    private func setPanel(open: Bool) {
+        guard open != router.isHomePanelOpen else { return }
+        HapticAlarmEngine.shared.playHardwareClick()
+        withAnimation(.snappy(duration: 0.3)) { router.isHomePanelOpen = open }
+    }
+
+    /// 面板上方：切換島嶼、擺設、擴建。
+    private var stageControls: some View {
+        let world = store.state.isleWorld
+        return HStack(spacing: 8) {
             if world.plots.count > 1 { IsleFocusMenu(world: world, focus: Binding(get: { focus }, set: { router.islandFocus = $0 })) }
             Spacer(minLength: 0)
             Button {
@@ -264,7 +334,6 @@ public struct ChronoIsleHomeView: View {
             }
         }
         .buttonStyle(.plain)
-        .padding(12)
     }
 
     private func pillBadge(_ text: String, color: Color) -> some View {
@@ -273,8 +342,9 @@ public struct ChronoIsleHomeView: View {
             .foregroundStyle(IsleTheme.foamIvory)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(color.opacity(0.32))
-            .background(.ultraThinMaterial, in: Capsule())
+            .fixedSize()
+            .background(color.opacity(0.32), in: Capsule())
+            .background(Color.black.opacity(0.4), in: Capsule())
             .overlay(Capsule().strokeBorder(color.opacity(0.75), lineWidth: 0.8))
     }
 
@@ -467,5 +537,20 @@ public struct ChronoIsleHomeView: View {
 
     private func formatTimer(_ seconds: Int) -> String {
         IsleTimeFormat.countdown(seconds)
+    }
+}
+
+private extension View {
+    /// 導覽列透明，讓風景延伸到最上面。iOS 26 的分頁列本來就是浮動玻璃；更早的系統要補上底色，圖示才看得清楚。
+    @ViewBuilder
+    func isleBarsOverScenery() -> some View {
+        let clear = toolbarBackground(.hidden, for: .navigationBar)
+        if #available(iOS 26.0, *) {
+            clear
+        } else {
+            clear
+                .toolbarBackground(.ultraThinMaterial, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
+        }
     }
 }

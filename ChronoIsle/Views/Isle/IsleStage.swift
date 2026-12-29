@@ -11,6 +11,8 @@ public struct IsleStage {
     /// 正拿在手上準備擺放的建築。此時其他建築會變淡，點擊一律以地塊為準，被擋住的空地也點得到。
     public var carryingID: UUID?
     public var hints: [IsleTile: IsleTileHint]
+    /// 島往上移多少點；滿版時下方有面板，往上一點才會落在看得見的範圍中央。
+    public var lift: CGFloat
 
     public init(
         world: IsleWorldState,
@@ -19,7 +21,8 @@ public struct IsleStage {
         selectedBuildingID: UUID? = nil,
         selectedTile: IsleTile? = nil,
         carryingID: UUID? = nil,
-        hints: [IsleTile: IsleTileHint] = [:]
+        hints: [IsleTile: IsleTileHint] = [:],
+        lift: CGFloat = 0
     ) {
         buildings = world.placedBuildings
         lands = world.lands
@@ -29,6 +32,7 @@ public struct IsleStage {
         self.selectedTile = selectedTile
         self.carryingID = carryingID
         self.hints = hints
+        self.lift = lift
     }
 
     enum Mark {

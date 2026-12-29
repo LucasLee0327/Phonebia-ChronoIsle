@@ -30,6 +30,7 @@ public struct IsleScene3DView: UIViewRepresentable {
 
         let scene = SCNScene()
         view.scene = scene
+        context.coordinator.scene = scene
 
         // Strict top-down elevated orbit camera
         let cameraNode = SCNNode()
@@ -111,6 +112,7 @@ public struct IsleScene3DView: UIViewRepresentable {
     @MainActor
     public final class Coordinator: NSObject {
         var parent: IsleScene3DView
+        weak var scene: SCNScene?
         var cameraNode: SCNNode?
         var sunNode: SCNNode?
         var ambientNode: SCNNode?
@@ -127,6 +129,7 @@ public struct IsleScene3DView: UIViewRepresentable {
         /// 鏡頭看著的點（y 固定）。
         private var target: (x: Float, z: Float) = (0, 0)
         private var aspect: Float = 1.1
+        private var viewSize = CGSize(width: 390, height: 340)
         private var farthest: Float = IsleCameraMath.maxDistance
         private var tileNodes: [IsleTile: SCNNode] = [:]
         private var sceneryRoot = SCNNode()
@@ -147,7 +150,15 @@ public struct IsleScene3DView: UIViewRepresentable {
                 targetY: -0.15,
                 limit: farthest
             )
-            cameraNode.position = SCNVector3(target.x + p.x, p.y, target.z + p.z)
+            // 鏡頭沿著自己的下方平移，島就會在畫面上往上移，角度不變
+            let halfView = distance * tan(18 * Float.pi / 180)
+            let drop = Float(parent.stage.lift / max(1, viewSize.height)) * 2 * halfView
+            let elevation = elevationDeg * .pi / 180, azimuth = azimuthDeg * .pi / 180
+            cameraNode.position = SCNVector3(
+                target.x + p.x + drop * sin(elevation) * sin(azimuth),
+                p.y - drop * cos(elevation),
+                target.z + p.z + drop * sin(elevation) * cos(azimuth)
+            )
             // 朝向直接由角度算出，轉場動畫中途也不會歪掉
             cameraNode.eulerAngles = SCNVector3(-elevationDeg * .pi / 180, azimuthDeg * .pi / 180, 0)
         }
@@ -170,6 +181,8 @@ public struct IsleScene3DView: UIViewRepresentable {
         /// 畫面大小確定後重新取景；直式的擺設畫面比首頁窄，鏡頭要退遠一點才放得下。
         func resize(to size: CGSize) {
             guard size.width > 0, size.height > 0 else { return }
+            viewSize = size
+            if let lastTimeOfDay { scene?.background.contents = IsleSkyPainter.backdrop(for: lastTimeOfDay, filling: size) }
             let next = Float(size.width / size.height)
             guard abs(next - aspect) > 0.03 else { return }
             aspect = next
@@ -179,7 +192,7 @@ public struct IsleScene3DView: UIViewRepresentable {
         func applyLighting(timeOfDay: ResolvedTimeOfDay, scene: SCNScene) {
             lastTimeOfDay = timeOfDay
             let sky = IsleSkyPainter.palette(for: timeOfDay)
-            scene.background.contents = IsleSkyPainter.backdrop(for: timeOfDay)
+            scene.background.contents = IsleSkyPainter.backdrop(for: timeOfDay, filling: viewSize)
             scene.lightingEnvironment.contents = IsleSkyPainter.environment(for: timeOfDay)
             scene.lightingEnvironment.intensity = sky.environmentIntensity
             sunNode?.light?.color = sky.sun

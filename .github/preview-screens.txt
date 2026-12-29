@@ -1,5 +1,6 @@
 home_3d
 home_25d
+home_panel
 defense
 catalog
 profile

@@ -140,6 +140,12 @@ public struct ChronoIsleApp: App {
             store.setRendererStyle(.sky3D)
             store.setTimeOfDayPreference(.dusk)
             router.selectedTab = .island
+        case "home_panel":
+            store.loadShowcaseIslandIfEmptyForCIScreenshot()
+            store.setRendererStyle(.sky3D)
+            store.setTimeOfDayPreference(.night)
+            router.selectedTab = .island
+            router.isHomePanelOpen = true
         case "home_25d":
             store.loadShowcaseIslandIfEmptyForCIScreenshot()
             store.setRendererStyle(.sea25D)

@@ -157,4 +157,14 @@ final class IsleEvolutionTests: XCTestCase {
         XCTAssertEqual(ChronoIsle25DScene.building(at: hit, in: [front, back], time: .day), front.id)
         XCTAssertNil(ChronoIsle25DScene.building(at: CGPoint(x: 900, y: 900), in: [front, back], time: .day))
     }
+
+    /// 首頁滿版後畫面是直的，天空要照比例畫，月亮才不會被拉長。
+    @MainActor
+    func testBackdropFollowsViewAspect() {
+        let tall = IsleSkyPainter.backdrop(for: .night, filling: CGSize(width: 402, height: 874)).size
+        XCTAssertEqual(tall.height / tall.width, 874.0 / 402.0, accuracy: 0.01)
+        let wide = IsleSkyPainter.backdrop(for: .day, filling: CGSize(width: 370, height: 320)).size
+        XCTAssertEqual(wide.height / wide.width, 320.0 / 370.0, accuracy: 0.01)
+        XCTAssertGreaterThan(IsleSkyPainter.backdrop(for: .dusk, filling: .zero).size.height, 0)
+    }
 }
