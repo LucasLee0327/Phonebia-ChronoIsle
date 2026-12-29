@@ -93,10 +93,7 @@ public final class IsleMiniatureCache: @unchecked Sendable {
         format.opaque = false
         let standing = buildings
             .filter { item in !item.isInWarehouse && lands.contains { $0.contains(item.tile) } }
-            .sorted { a, b in
-                let p = a.tile, q = b.tile
-                return (p.localX + p.localY, p.localX) < (q.localX + q.localY, q.localX)
-            }
+            .sorted { IsleGeometry.depth($0.tile) < IsleGeometry.depth($1.tile) }
         return UIGraphicsImageRenderer(size: canvas.size, format: format).image { context in
             context.cgContext.translateBy(x: -canvas.minX, y: -canvas.minY)
             for (land, ground) in zip(lands, grounds) { seaIsland(land.shape, time: time)?.draw(in: ground) }

@@ -107,6 +107,13 @@ public enum IsleGeometry {
         return land.shape.contains(lx, ly) ? plot.tile(lx, ly) : nil
     }
 
+    /// 2.5D 的前後順序，越大越靠近畫面前方。隔壁島的高樓會跨過海面疊到，所以整個群島一起排。
+    /// 九座島全滿也只落在 200…1800 之間。
+    public static func depth(_ tile: IsleTile) -> Float {
+        let p = position(of: tile, pitch: seaPitch)
+        return 1000 + (p.x + p.z) * 30 + p.x
+    }
+
     public static func bridges(between lands: [IsleLand], pitch: Float) -> [IsleBridge] {
         lands.flatMap { land -> [IsleBridge] in
             [true, false].compactMap { alongX in

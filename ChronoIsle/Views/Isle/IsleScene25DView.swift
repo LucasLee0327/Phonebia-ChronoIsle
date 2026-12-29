@@ -128,18 +128,13 @@ public final class ChronoIsle25DScene: SKScene {
     /// 前排優先，而且要真的點在建築的像素上，後排露出來的部分才點得到。
     static func building(at point: CGPoint, in buildings: [IsleBuildingInstance], time: ResolvedTimeOfDay) -> UUID? {
         buildings
-            .sorted { depth($0.tile) > depth($1.tile) }
+            .sorted { IsleGeometry.depth($0.tile) > IsleGeometry.depth($1.tile) }
             .first {
                 let base = isoPoint($0.tile)
                 return IsleMiniatureCache.shared.isSolid(
                     CGPoint(x: point.x - base.x, y: point.y - base.y), instance: $0, time: time
                 )
             }?.id
-    }
-
-    /// 島與島之間隔著海、畫面上不會重疊，所以只需要比較島內的前後。
-    static func depth(_ tile: IsleTile) -> CGFloat {
-        CGFloat((tile.localX + tile.localY) * 100 + tile.localX * 4 + 20)
     }
 
     public func configure(_ stage: IsleStage) {
@@ -242,7 +237,7 @@ public final class ChronoIsle25DScene: SKScene {
         for item in buildings {
             let look = IsleMiniatureCache.artKey(for: item, time: timeOfDay)
             let spot = Self.isoPoint(item.tile)
-            let z = Self.depth(item.tile)
+            let z = CGFloat(IsleGeometry.depth(item.tile))
             let previous = placedNodes[item.id]
             if let old = previous, old.look == look {
                 if old.tile != item.tile {
@@ -563,7 +558,9 @@ public final class ChronoIsle25DScene: SKScene {
         let r: CGFloat = 2.62
         let back = CGPoint(x: 0, y: r * Self.tileH), right = CGPoint(x: r * Self.tileW, y: 0)
         let front = CGPoint(x: 0, y: -r * Self.tileH), left = CGPoint(x: -r * Self.tileW, y: 0)
-        let route = [(back, CGFloat(-10)), (right, CGFloat(1500)), (front, CGFloat(1500)), (left, CGFloat(-10))]
+        // 只比主島最後排更後面、最前排更前面一點，才不會蓋到隔壁島的房子
+        let behind = CGFloat(IsleGeometry.depth(IsleTile(0, 0))) - 4, ahead = CGFloat(IsleGeometry.depth(IsleTile(4, 4))) + 4
+        let route = [(back, behind), (right, ahead), (front, ahead), (left, behind)]
         let outfits: [UIColor] = [
             UIColor(red: 0.98, green: 0.75, blue: 0.25, alpha: 1),
             UIColor(red: 0.95, green: 0.50, blue: 0.62, alpha: 1),
@@ -598,7 +595,7 @@ public final class ChronoIsle25DScene: SKScene {
             for leg in 1...4 {
                 let from = route[(index + leg - 1) % 4], to = route[(index + leg) % 4]
                 // 只有「右→前→左」兩段在前面
-                let z: CGFloat = from.1 > 0 && (to.0 == front || from.0 == front) ? 1500 : -10
+                let z = to.0 == front || from.0 == front ? ahead : behind
                 steps.append(.run { [weak walker] in walker?.zPosition = z })
                 steps.append(.move(to: to.0, duration: 15 + Double(index) * 2))
             }

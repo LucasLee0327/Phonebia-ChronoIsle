@@ -83,6 +83,22 @@ final class IsleArchipelagoTests: XCTestCase {
         XCTAssertNil(IsleGeometry.tile(atX: 0, z: 0, pitch: 9, lands: [IsleLand(.home, .atoll)]))
     }
 
+    /// 隔壁島的高樓會跨過海面疊到，前後順序要整個群島一起算。
+    func testDepthOrderHoldsAcrossIslands() {
+        let around = (-1...1).flatMap { y in (-1...1).map { IslePlot($0, y) } }.filter { $0 != .home }
+        let lands = [.home] + zip(around, IsleShape.allCases.dropFirst()).map { IsleLand($0, $1) }
+        XCTAssertEqual(lands.count, IsleExpansion.maxPlots)
+        let spots = lands.flatMap(\.tiles).map { tile in
+            (IsleGeometry.position(of: tile, pitch: IsleGeometry.seaPitch), IsleGeometry.depth(tile))
+        }
+        for (a, depthA) in spots {
+            XCTAssertTrue((200...1800).contains(depthA))
+            for (b, depthB) in spots where b.x >= a.x && b.z >= a.z && (b.x > a.x || b.z > a.z) {
+                if depthB <= depthA { return XCTFail("前面的格子排到後面去了：\(a) \(b)") }
+            }
+        }
+    }
+
     func testEveryShapeIsUsable() {
         XCTAssertEqual(IsleShape.allCases.count, IsleExpansion.maxPlots, "九座島剛好各用一種形狀")
         XCTAssertEqual(Set(IsleShape.square.cells), Set((0..<25).map { IsleTile($0 % 5, $0 / 5) }), "主島座標不能變")
