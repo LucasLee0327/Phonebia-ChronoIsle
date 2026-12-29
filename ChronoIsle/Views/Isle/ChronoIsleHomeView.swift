@@ -12,9 +12,8 @@ public struct ChronoIsleHomeView: View {
 
     @State private var inspectorTarget: IsleTileInspectorSheet.Target?
     @State private var selectedBuildingID: UUID?
-    @State private var selectedTile: (x: Int, y: Int)?
-    @State private var moveSourceID: UUID?
-    @State private var toastMessage: String?
+    @State private var selectedTile: IsleTile?
+    @State private var pendingMoveID: UUID?
     @State private var pendingUnboxID: UUID?
     @State private var reveal: IsleUnboxReveal?
 
@@ -32,13 +31,15 @@ public struct ChronoIsleHomeView: View {
         store.state.isleWorld.timeOfDayPreference.resolved(at: now)
     }
 
+    private var focus: IsleFocus { store.state.isleWorld.resolvedFocus(router.islandFocus) }
+
     public var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     rendererAndTimeBar
                     islandHeroStage
-                    if let toast = toastMessage ?? store.statusBannerMessage {
+                    if let toast = store.statusBannerMessage {
                         toastStrip(toast)
                             .transition(.opacity.combined(with: .move(edge: .top)))
                             .task(id: toast) {
@@ -116,10 +117,7 @@ public struct ChronoIsleHomeView: View {
             .sheet(item: $inspectorTarget, onDismiss: finishInspecting) { target in
                 IsleTileInspectorSheet(
                     target: target,
-                    onStartMove: { id in
-                        moveSourceID = id
-                        showToast("請點擊島上任意空地以搬遷建築")
-                    },
+                    onStartMove: { id in pendingMoveID = id },
                     onUnbox: { id in pendingUnboxID = id }
                 )
             }
@@ -194,34 +192,23 @@ public struct ChronoIsleHomeView: View {
     // MARK: - Interactive Island Stage (3D SceneKit or 2.5D SpriteKit)
 
     private var islandHeroStage: some View {
-        let placed = store.state.isleWorld.placedBuildings
-        let gifts = store.state.isleWorld.unopenedGifts.count
-        let ruins = store.state.isleWorld.ruinedBuildings.count
+        let world = store.state.isleWorld
+        let gifts = world.unopenedGifts.count
+        let ruins = world.ruinedBuildings.count
 
         return ZStack(alignment: .topLeading) {
-            Group {
-                if store.state.isleWorld.rendererStyle == .sky3D {
-                    IsleScene3DView(
-                        buildings: placed,
-                        timeOfDay: resolvedTime,
-                        selectedBuildingID: selectedBuildingID,
-                        selectedTile: selectedTile,
-                        moveSourceID: moveSourceID,
-                        onSelectBuilding: handleBuildingTap,
-                        onSelectTile: handleTileTap
-                    )
-                } else {
-                    IsleScene25DView(
-                        buildings: placed,
-                        timeOfDay: resolvedTime,
-                        selectedBuildingID: selectedBuildingID,
-                        selectedTile: selectedTile,
-                        moveSourceID: moveSourceID,
-                        onSelectBuilding: handleBuildingTap,
-                        onSelectTile: handleTileTap
-                    )
-                }
-            }
+            IsleStageView(
+                style: world.rendererStyle,
+                stage: IsleStage(
+                    world: world,
+                    timeOfDay: resolvedTime,
+                    focus: focus,
+                    selectedBuildingID: selectedBuildingID,
+                    selectedTile: selectedTile
+                ),
+                onSelectBuilding: handleBuildingTap,
+                onSelectTile: handleTileTap
+            )
             .frame(height: 320)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(
@@ -231,7 +218,7 @@ public struct ChronoIsleHomeView: View {
 
             // Top floating telemetry pills
             HStack(spacing: 6) {
-                pillBadge("\(placed.count)/25 棟", color: IsleTheme.islandMint)
+                pillBadge("\(world.placedBuildings.count)/\(world.capacity) 棟", color: IsleTheme.islandMint)
                 if gifts > 0 {
                     pillBadge("🎁 待拆 \(gifts)", color: IsleTheme.dawnAmber)
                 }
@@ -239,28 +226,45 @@ public struct ChronoIsleHomeView: View {
                     pillBadge("🔥 廢墟 \(ruins)", color: IsleTheme.breakingRed)
                 }
                 Spacer()
-                if moveSourceID != nil {
-                    Button("取消搬家") {
-                        moveSourceID = nil
-                    }
-                    .font(IsleTheme.display(11, weight: .bold))
-                    .foregroundStyle(IsleTheme.deepOceanSlate)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(IsleTheme.cautionYellow)
+                Text(world.rendererStyle == .sky3D ? "拖曳旋轉俯視" : "拖曳平移海島")
+                    .font(IsleTheme.body(10, weight: .medium))
+                    .foregroundStyle(IsleTheme.foamIvory.opacity(0.88))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.black.opacity(0.45))
                     .clipShape(Capsule())
-                } else {
-                    Text(store.state.isleWorld.rendererStyle == .sky3D ? "拖曳旋轉俯視" : "拖曳平移海島")
-                        .font(IsleTheme.body(10, weight: .medium))
-                        .foregroundStyle(IsleTheme.foamIvory.opacity(0.88))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.45))
-                        .clipShape(Capsule())
-                }
             }
             .padding(12)
         }
+        .overlay(alignment: .bottom) { stageControls(world) }
+    }
+
+    /// 畫面底部：切換島嶼、擺設、擴建。
+    private func stageControls(_ world: IsleWorldState) -> some View {
+        HStack(spacing: 8) {
+            if world.plots.count > 1 { IsleFocusMenu(world: world, focus: Binding(get: { focus }, set: { router.islandFocus = $0 })) }
+            Spacer(minLength: 0)
+            Button {
+                HapticAlarmEngine.shared.playHardwareClick()
+                router.layoutEditor = .init(focus: focus)
+            } label: {
+                Label("擺設", systemImage: "square.grid.3x3.square").isleStageChip()
+            }
+            .disabled(world.buildings.isEmpty)
+            Button {
+                HapticAlarmEngine.shared.playHardwareClick()
+                router.presentExpansion = true
+            } label: {
+                let ready = IsleExpansion.canExpand(world)
+                Label(ready ? "可以擴建了" : "擴建", systemImage: "plus.square.on.square")
+                    .isleStageChip(
+                        fill: ready ? IsleTheme.dawnAmber : Color.black.opacity(0.5),
+                        foreground: ready ? IsleTheme.deepOceanSlate : IsleTheme.foamIvory
+                    )
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(12)
     }
 
     private func pillBadge(_ text: String, color: Color) -> some View {
@@ -433,55 +437,32 @@ public struct ChronoIsleHomeView: View {
             pendingUnboxID = nil
             reveal = store.unboxForReveal(id: id)
         }
+        if let id = pendingMoveID {
+            pendingMoveID = nil
+            router.layoutEditor = .init(focus: focus, carryingID: id)
+        }
     }
 
     private func handleBuildingTap(_ id: UUID) {
         HapticAlarmEngine.shared.playHardwareClick()
-        if moveSourceID != nil {
-            showToast("這格已經有建築了，請點選空地！")
-            return
-        }
         selectedBuildingID = id
         selectedTile = nil
         inspectorTarget = .building(id)
     }
 
-    private func handleTileTap(_ gx: Int, _ gy: Int) {
-        HapticAlarmEngine.shared.playHardwareClick()
-        if let src = moveSourceID {
-            if store.moveBuilding(id: src, toX: gx, toY: gy) {
-                HapticAlarmEngine.shared.playSuccessPulse()
-                selectedBuildingID = src
-                selectedTile = nil
-                showToast("已將建築移動至 (\(gx), \(gy))")
-            } else {
-                // 保留搬家模式，讓使用者直接改點另一塊空地
-                showToast("該地塊已被佔用，請另選空地")
-                return
-            }
-            moveSourceID = nil
+    private func handleTileTap(_ tile: IsleTile) {
+        if let existing = store.state.isleWorld.building(at: tile) {
+            handleBuildingTap(existing.id)
             return
         }
-        if let existing = store.state.isleWorld.placedBuildings.first(where: { $0.gridX == gx && $0.gridY == gy }) {
-            handleBuildingTap(existing.id)
-        } else {
-            selectedBuildingID = nil
-            selectedTile = (gx, gy)
-            inspectorTarget = .emptyTile(x: gx, y: gy)
-        }
+        HapticAlarmEngine.shared.playHardwareClick()
+        selectedBuildingID = nil
+        selectedTile = tile
+        inspectorTarget = .emptyTile(tile)
     }
 
-    private func showToast(_ text: String) {
-        withAnimation { toastMessage = text }
-    }
-
-    /// 只清掉正在顯示的那一則；被它擋在後面的完工通知會接著顯示。
     private func dismissToast(_ text: String) {
-        if toastMessage == text {
-            toastMessage = nil
-        } else if store.statusBannerMessage == text {
-            store.statusBannerMessage = nil
-        }
+        if store.statusBannerMessage == text { store.statusBannerMessage = nil }
     }
 
     private func formatTimer(_ seconds: Int) -> String {

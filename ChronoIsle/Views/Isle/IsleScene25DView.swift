@@ -2,28 +2,16 @@ import SpriteKit
 import SwiftUI
 
 public struct IsleScene25DView: UIViewRepresentable {
-    public let buildings: [IsleBuildingInstance]
-    public let timeOfDay: ResolvedTimeOfDay
-    public let selectedBuildingID: UUID?
-    public let selectedTile: (x: Int, y: Int)?
-    public let moveSourceID: UUID?
+    public let stage: IsleStage
     public let onSelectBuilding: (UUID) -> Void
-    public let onSelectTile: (Int, Int) -> Void
+    public let onSelectTile: (IsleTile) -> Void
 
     public init(
-        buildings: [IsleBuildingInstance],
-        timeOfDay: ResolvedTimeOfDay,
-        selectedBuildingID: UUID?,
-        selectedTile: (x: Int, y: Int)?,
-        moveSourceID: UUID?,
+        stage: IsleStage,
         onSelectBuilding: @escaping (UUID) -> Void,
-        onSelectTile: @escaping (Int, Int) -> Void
+        onSelectTile: @escaping (IsleTile) -> Void
     ) {
-        self.buildings = buildings
-        self.timeOfDay = timeOfDay
-        self.selectedBuildingID = selectedBuildingID
-        self.selectedTile = selectedTile
-        self.moveSourceID = moveSourceID
+        self.stage = stage
         self.onSelectBuilding = onSelectBuilding
         self.onSelectTile = onSelectTile
     }
@@ -40,7 +28,7 @@ public struct IsleScene25DView: UIViewRepresentable {
         let scene = ChronoIsle25DScene(size: CGSize(width: 400, height: 340))
         scene.scaleMode = .resizeFill
         scene.onSelectBuilding = { [weak coord = context.coordinator] id in coord?.parent.onSelectBuilding(id) }
-        scene.onSelectTile = { [weak coord = context.coordinator] x, y in coord?.parent.onSelectTile(x, y) }
+        scene.onSelectTile = { [weak coord = context.coordinator] tile in coord?.parent.onSelectTile(tile) }
         view.presentScene(scene)
         context.coordinator.scene = scene
 
@@ -49,25 +37,13 @@ public struct IsleScene25DView: UIViewRepresentable {
         view.addGestureRecognizer(pan)
         view.addGestureRecognizer(pinch)
 
-        scene.configure(
-            buildings: buildings,
-            timeOfDay: timeOfDay,
-            selectedBuildingID: selectedBuildingID,
-            selectedTile: selectedTile,
-            moveSourceID: moveSourceID
-        )
+        scene.configure(stage)
         return view
     }
 
     public func updateUIView(_ view: SKView, context: Context) {
         context.coordinator.parent = self
-        context.coordinator.scene?.configure(
-            buildings: buildings,
-            timeOfDay: timeOfDay,
-            selectedBuildingID: selectedBuildingID,
-            selectedTile: selectedTile,
-            moveSourceID: moveSourceID
-        )
+        context.coordinator.scene?.configure(stage)
     }
 
     @MainActor
@@ -84,15 +60,18 @@ public struct IsleScene25DView: UIViewRepresentable {
             let delta = gesture.translation(in: gesture.view)
             gesture.setTranslation(.zero, in: gesture.view)
             let scale = cam.xScale
-            cam.position.x = max(-140, min(140, cam.position.x - delta.x * scale))
-            cam.position.y = max(-110, min(110, cam.position.y + delta.y * scale))
+            scene.stopCameraMove()
+            let area = scene.panArea
+            cam.position.x = max(area.minX, min(area.maxX, cam.position.x - delta.x * scale))
+            cam.position.y = max(area.minY, min(area.maxY, cam.position.y + delta.y * scale))
         }
 
         @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
             guard let scene, let cam = scene.camera, gesture.state == .changed else { return }
             let factor = max(0.5, gesture.scale)
             gesture.scale = 1.0
-            let next = max(0.65, min(1.55, cam.xScale / factor))
+            scene.stopCameraMove()
+            let next = max(0.65, min(scene.widestScale, cam.xScale / factor))
             cam.setScale(next)
         }
     }
@@ -105,84 +84,148 @@ public final class ChronoIsle25DScene: SKScene {
     private let islandLayer = SKNode()
     private let buildingLayer = SKNode()
     private let skyLayer = SKNode()
-    private var tileShapes: [String: SKShapeNode] = [:]
-    private var placed: [IsleBuildingInstance] = []
-    private var placedNodes: [UUID: (look: String, x: Int, y: Int, node: SKNode)] = [:]
+    private var tileShapes: [IsleTile: SKShapeNode] = [:]
+    private var stage: IsleStage?
+    private var plots: [IslePlot] = []
+    private var shownFocus: IsleFocus?
+    private var placedNodes: [UUID: (look: String, tile: IsleTile, node: SKNode)] = [:]
     private var lastTime: ResolvedTimeOfDay?
     private let camNode = SKCameraNode()
 
     var onSelectBuilding: ((UUID) -> Void)?
-    var onSelectTile: ((Int, Int) -> Void)?
+    var onSelectTile: ((IsleTile) -> Void)?
 
     public override func didMove(to view: SKView) {
         anchorPoint = CGPoint(x: 0.5, y: 0.5)
         // 場景可能在切換分頁時重新掛上；重複 addChild 會直接當掉
         guard camNode.parent == nil else { return }
         camera = camNode
-        camNode.position = CGPoint(x: 0, y: 8)
-        camNode.setScale(1.18)
         for node in [camNode, seaLayer, islandLayer, buildingLayer, skyLayer] { addChild(node) }
+        aimCamera(animated: false)
     }
 
-    static func isoPoint(gx: Int, gy: Int) -> CGPoint {
-        let cx = CGFloat(gx - 2), cy = CGFloat(gy - 2)
-        return CGPoint(x: (cx - cy) * tileW / 2, y: -(cx + cy) * tileH / 2)
+    /// 世界座標（單位：一格）投影到場景座標。
+    static func project(x: Float, z: Float) -> CGPoint {
+        CGPoint(x: CGFloat(x - z) * tileW / 2, y: -CGFloat(x + z) * tileH / 2)
+    }
+
+    static func isoPoint(_ tile: IsleTile) -> CGPoint {
+        let spot = IsleGeometry.position(of: tile, pitch: IsleGeometry.seaPitch)
+        return project(x: spot.x, z: spot.z)
+    }
+
+    static func isoPoint(_ plot: IslePlot) -> CGPoint {
+        let spot = IsleGeometry.position(of: plot, pitch: IsleGeometry.seaPitch)
+        return project(x: spot.x, z: spot.z)
     }
 
     /// 場景座標換回地塊；落在島外回傳 nil。
-    static func tile(at point: CGPoint) -> (x: Int, y: Int)? {
-        let a = point.x / (tileW / 2), b = -point.y / (tileH / 2)
-        let gx = Int(((a + b) / 2 + 2.5).rounded(.down)), gy = Int(((b - a) / 2 + 2.5).rounded(.down))
-        let range = 0..<IsleBuildingCatalog.gridSize
-        return range.contains(gx) && range.contains(gy) ? (gx, gy) : nil
+    static func tile(at point: CGPoint, plots: [IslePlot] = [.home]) -> IsleTile? {
+        let a = Float(point.x / (tileW / 2)), b = Float(-point.y / (tileH / 2))
+        return IsleGeometry.tile(atX: (a + b) / 2, z: (b - a) / 2, pitch: IsleGeometry.seaPitch, plots: plots)
     }
 
     /// 前排優先，而且要真的點在建築的像素上，後排露出來的部分才點得到。
     static func building(at point: CGPoint, in buildings: [IsleBuildingInstance], time: ResolvedTimeOfDay) -> UUID? {
         buildings
-            .sorted { ($0.gridX + $0.gridY, $0.gridX) > ($1.gridX + $1.gridY, $1.gridX) }
+            .sorted { depth($0.tile) > depth($1.tile) }
             .first {
-                let base = isoPoint(gx: $0.gridX, gy: $0.gridY)
+                let base = isoPoint($0.tile)
                 return IsleMiniatureCache.shared.isSolid(
                     CGPoint(x: point.x - base.x, y: point.y - base.y), instance: $0, time: time
                 )
             }?.id
     }
 
-    static func depth(gx: Int, gy: Int) -> CGFloat { CGFloat((gx + gy) * 100 + gx * 4 + 20) }
+    /// 島與島之間隔著海、畫面上不會重疊，所以只需要比較島內的前後。
+    static func depth(_ tile: IsleTile) -> CGFloat {
+        CGFloat((tile.localX + tile.localY) * 100 + tile.localX * 4 + 20)
+    }
 
-    public func configure(
-        buildings: [IsleBuildingInstance],
-        timeOfDay: ResolvedTimeOfDay,
-        selectedBuildingID: UUID?,
-        selectedTile: (x: Int, y: Int)?,
-        moveSourceID: UUID?
-    ) {
-        if lastTime != timeOfDay {
-            lastTime = timeOfDay
-            rebuildBase(timeOfDay: timeOfDay)
+    public func configure(_ stage: IsleStage) {
+        self.stage = stage
+        if lastTime != stage.timeOfDay || plots != stage.plots {
+            lastTime = stage.timeOfDay
+            plots = stage.plots
+            rebuildBase(timeOfDay: stage.timeOfDay)
+            // 島變多了，全景的範圍也要跟著變
+            if stage.focus == .all { shownFocus = nil }
         }
-        placed = buildings
-
-        // Tile selection & move destination highlights
-        let occupied = Set(buildings.map { "\($0.gridX),\($0.gridY)" })
-        for gx in 0..<IsleBuildingCatalog.gridSize {
-            for gy in 0..<IsleBuildingCatalog.gridSize {
-                let key = "\(gx),\(gy)"
-                guard let shape = tileShapes[key] else { continue }
-                if moveSourceID != nil && !occupied.contains(key) {
-                    mark(shape, UIColor(red: 1.0, green: 0.86, blue: 0.20, alpha: 1), fill: 0.30, line: 1.8)
-                } else if let sel = selectedTile, sel.x == gx && sel.y == gy {
-                    mark(shape, UIColor(red: 1.0, green: 0.86, blue: 0.20, alpha: 1), fill: 0.34, line: 2.4)
-                } else if let selID = selectedBuildingID,
-                          buildings.contains(where: { $0.id == selID && $0.gridX == gx && $0.gridY == gy }) {
-                    mark(shape, UIColor(red: 1.0, green: 0.68, blue: 0.14, alpha: 1), fill: 0.34, line: 2.4)
-                } else {
-                    shape.isHidden = true
-                }
+        let marks = stage.marks
+        for (tile, shape) in tileShapes {
+            if let kind = marks[tile] {
+                mark(shape, kind.color, fill: 0.34, line: kind == .clear || kind == .crowded ? 1.8 : 2.4)
+            } else {
+                shape.isHidden = true
             }
         }
-        syncBuildings(buildings, timeOfDay: timeOfDay)
+        syncBuildings(stage.buildings, timeOfDay: stage.timeOfDay)
+        for (id, entry) in placedNodes { entry.node.alpha = stage.isFaded(id) ? 0.4 : 1 }
+        if shownFocus != stage.focus { aimCamera(animated: shownFocus != nil) }
+    }
+
+    // MARK: - Camera
+
+    private var frameHalf: CGSize {
+        CGSize(width: CGFloat(IsleMiniatureCache.islandFrame.halfWidth), height: 150)
+    }
+
+    /// 所有島中心點圍出的範圍。
+    private var plotBounds: CGRect {
+        let points = plots.map { Self.isoPoint($0) }
+        guard let first = points.first else { return .zero }
+        return points.dropFirst().reduce(CGRect(origin: first, size: .zero)) {
+            $0.union(CGRect(origin: $1, size: .zero))
+        }
+    }
+
+    var panArea: CGRect { plotBounds.insetBy(dx: -140, dy: -110) }
+
+    /// 剛好看得到整個群島的縮放倍率；單座島維持原本的取景。
+    private var overviewScale: CGFloat {
+        guard plots.count > 1 else { return 1.18 }
+        let bounds = plotBounds
+        return max(
+            1.18,
+            (bounds.width + frameHalf.width * 2) / max(1, size.width),
+            (bounds.height + frameHalf.height * 2) / max(1, size.height)
+        )
+    }
+
+    var widestScale: CGFloat { max(1.55, overviewScale * 1.1) }
+
+    func stopCameraMove() { camNode.removeAction(forKey: "aim") }
+
+    private func aimCamera(animated: Bool) {
+        guard let stage else { return }
+        shownFocus = stage.focus
+        let center: CGPoint, scale: CGFloat
+        switch stage.focus {
+        case .plot(let plot):
+            center = Self.isoPoint(plot)
+            scale = 1.18
+        case .all:
+            center = CGPoint(x: plotBounds.midX, y: plotBounds.midY)
+            scale = overviewScale
+        }
+        let target = CGPoint(x: center.x, y: center.y + 8)
+        // 雲影、海鷗與螢火蟲跟著目前看的地方
+        skyLayer.position = center
+        stopCameraMove()
+        guard animated else {
+            camNode.position = target
+            camNode.setScale(scale)
+            return
+        }
+        let move = SKAction.group([.move(to: target, duration: 0.55), .scale(to: scale, duration: 0.55)])
+        move.timingMode = .easeInEaseOut
+        camNode.run(move, withKey: "aim")
+    }
+
+    /// 畫面大小確定後重新取景，全景才會剛好塞滿。
+    public override func didChangeSize(_ oldSize: CGSize) {
+        super.didChangeSize(oldSize)
+        if oldSize != size, stage?.focus == .all { aimCamera(animated: false) }
     }
 
     private func mark(_ shape: SKShapeNode, _ color: UIColor, fill: CGFloat, line: CGFloat) {
@@ -201,18 +244,19 @@ public final class ChronoIsle25DScene: SKScene {
         }
         for item in buildings {
             let look = IsleMiniatureCache.artKey(for: item, time: timeOfDay)
-            let spot = Self.isoPoint(gx: item.gridX, gy: item.gridY)
-            let z = Self.depth(gx: item.gridX, gy: item.gridY)
+            let spot = Self.isoPoint(item.tile)
+            let z = Self.depth(item.tile)
             let previous = placedNodes[item.id]
             if let old = previous, old.look == look {
-                if old.x != item.gridX || old.y != item.gridY {
+                if old.tile != item.tile {
                     let rise = SKAction.move(to: CGPoint(x: spot.x, y: spot.y + 34), duration: 0.30)
                     rise.timingMode = .easeInEaseOut
                     let land = SKAction.move(to: spot, duration: 0.16)
                     land.timingMode = .easeIn
                     old.node.zPosition = z
-                    old.node.run(.sequence([rise, land]))
-                    placedNodes[item.id] = (look, item.gridX, item.gridY, old.node)
+                    // 固定 key：連續搬兩次時，後一次會取代前一次，不會停在半路
+                    old.node.run(.sequence([rise, land]), withKey: "hop")
+                    placedNodes[item.id] = (look, item.tile, old.node)
                 }
                 continue
             }
@@ -221,7 +265,7 @@ public final class ChronoIsle25DScene: SKScene {
             node.position = spot
             node.zPosition = z
             buildingLayer.addChild(node)
-            placedNodes[item.id] = (look, item.gridX, item.gridY, node)
+            placedNodes[item.id] = (look, item.tile, node)
             let stem = { (key: String) in key.lastIndex(of: "|").map { String(key[..<$0]) } ?? key }
             if !firstLoad, previous.map({ stem($0.look) != stem(look) }) ?? true {
                 node.setScale(0.2)
@@ -247,42 +291,66 @@ public final class ChronoIsle25DScene: SKScene {
         case .night: backgroundColor = UIColor(red: 0.06, green: 0.13, blue: 0.26, alpha: 1.0)
         }
         addSea(timeOfDay)
-        addIsland(timeOfDay)
+        addIslands(timeOfDay)
+        for bridge in IsleGeometry.bridges(between: plots) { addBridge(bridge, timeOfDay) }
         addSkyLife(timeOfDay)
 
-        for gx in 0..<IsleBuildingCatalog.gridSize {
-            for gy in 0..<IsleBuildingCatalog.gridSize {
-                let tile = makeIsoDiamond(width: Self.tileW - 3, height: Self.tileH - 1.5)
-                tile.position = Self.isoPoint(gx: gx, gy: gy)
-                tile.zPosition = -20
-                tile.isHidden = true
-                islandLayer.addChild(tile)
-                tileShapes["\(gx),\(gy)"] = tile
-            }
+        for tile in plots.flatMap(\.tiles) {
+            let shape = makeIsoDiamond(width: Self.tileW - 3, height: Self.tileH - 1.5)
+            shape.position = Self.isoPoint(tile)
+            shape.zPosition = -20
+            shape.isHidden = true
+            islandLayer.addChild(shape)
+            tileShapes[tile] = shape
         }
-        addIslanders()
+        for plot in plots { addIslanders(at: Self.isoPoint(plot)) }
+    }
+
+    /// 這個點是不是落在某座島（含沙灘）上。
+    private func isOverIsland(_ point: CGPoint, margin: CGFloat = 1) -> Bool {
+        plots.contains {
+            let center = Self.isoPoint($0)
+            return abs(point.x - center.x) / (205 * margin) + abs(point.y - center.y) / (105 * margin) < 1
+        }
+    }
+
+    private func addBridge(_ bridge: IsleBridge, _ time: ResolvedTimeOfDay) {
+        let frame = IsleMiniatureCache.bridgeFrame
+        let spot = IsleGeometry.position(of: bridge, pitch: IsleGeometry.seaPitch)
+        let sprite = SKSpriteNode()
+        sprite.size = CGSize(width: CGFloat(frame.width), height: CGFloat(frame.height))
+        sprite.anchorPoint = CGPoint(x: 0.5, y: CGFloat(frame.below / frame.height))
+        sprite.position = Self.project(x: spot.x, z: spot.z)
+        sprite.zPosition = -60
+        guard let image = IsleMiniatureCache.shared.seaBridge(alongX: bridge.alongX, time: time) else { return }
+        sprite.texture = SKTexture(image: image)
+        islandLayer.addChild(sprite)
     }
 
     private func addSea(_ time: ResolvedTimeOfDay) {
         let dot = SKTexture(image: Isle3DBuildingFactory.softDotImage)
         // 中央較亮、外圍較深，海才有深淺
-        let shoal = SKSpriteNode(texture: dot, size: CGSize(width: 760, height: 470))
-        shoal.color = time == .night ? UIColor(red: 0.16, green: 0.36, blue: 0.56, alpha: 1)
-            : time == .day ? UIColor(red: 0.30, green: 0.80, blue: 0.88, alpha: 1)
-            : time == .dawn ? UIColor(red: 0.98, green: 0.74, blue: 0.68, alpha: 1)
-            : UIColor(red: 0.96, green: 0.56, blue: 0.46, alpha: 1)
-        shoal.colorBlendFactor = 1
-        shoal.alpha = time == .day || time == .night ? 0.75 : 0.55
-        shoal.zPosition = -5
-        seaLayer.addChild(shoal)
+        for plot in plots {
+            let shoal = SKSpriteNode(texture: dot, size: CGSize(width: 760, height: 470))
+            shoal.color = time == .night ? UIColor(red: 0.16, green: 0.36, blue: 0.56, alpha: 1)
+                : time == .day ? UIColor(red: 0.30, green: 0.80, blue: 0.88, alpha: 1)
+                : time == .dawn ? UIColor(red: 0.98, green: 0.74, blue: 0.68, alpha: 1)
+                : UIColor(red: 0.96, green: 0.56, blue: 0.46, alpha: 1)
+            shoal.colorBlendFactor = 1
+            shoal.alpha = time == .day || time == .night ? 0.75 : 0.55
+            shoal.zPosition = -5
+            shoal.position = Self.isoPoint(plot)
+            seaLayer.addChild(shoal)
+        }
 
         // 粼粼波光
         let glint = time == .night ? UIColor(red: 0.62, green: 0.80, blue: 1, alpha: 1) : UIColor(white: 1, alpha: 1)
-        for i in 0..<34 {
-            let x = (CGFloat(IsleScenery.noise(i, 11)) - 0.5) * 640
-            let y = (CGFloat(IsleScenery.noise(i, 12)) - 0.5) * 520
+        let bounds = plotBounds.insetBy(dx: -320, dy: -260)
+        for i in 0..<min(120, 34 * plots.count) {
+            let x = bounds.minX + CGFloat(IsleScenery.noise(i, 11)) * bounds.width
+            let y = bounds.minY + CGFloat(IsleScenery.noise(i, 12)) * bounds.height
             // 島的範圍內不畫，反正看不到
-            if abs(x) / 205 + abs(y) / 105 < 1 { continue }
+            if isOverIsland(CGPoint(x: x, y: y)) { continue }
             let w = 9 + CGFloat(IsleScenery.noise(i, 13)) * 15
             let path = CGMutablePath()
             path.move(to: CGPoint(x: -w / 2, y: 0))
@@ -308,12 +376,13 @@ public final class ChronoIsle25DScene: SKScene {
         }
 
         // 一圈圈拍上岸的浪花
-        for i in 0..<2 {
+        for (i, plot) in plots.flatMap({ [(0, $0), (1, $0)] }) {
+            let shore = Self.isoPoint(plot)
             let foam = SKShapeNode(path: shorePath(half: 3.42))
             foam.fillColor = .clear
             foam.strokeColor = UIColor.white.withAlphaComponent(time == .night ? 0.35 : 0.7)
             foam.lineWidth = 1.6
-            foam.position = CGPoint(x: 0, y: -18)
+            foam.position = CGPoint(x: shore.x, y: shore.y - 18)
             foam.zPosition = 2
             foam.alpha = 0
             foam.setScale(1.12)
@@ -328,9 +397,14 @@ public final class ChronoIsle25DScene: SKScene {
             seaLayer.addChild(foam)
         }
 
-        let boats: [(CGPoint, String, CGFloat, CGFloat)] = [
+        let fleet: [(CGPoint, String, CGFloat, CGFloat)] = [
             (CGPoint(x: 150, y: -112), "#F87171", 0.95, 14), (CGPoint(x: -176, y: 116), "#FDE68A", 0.7, -12), (CGPoint(x: 196, y: 128), "#A5B4FC", 0.6, 10),
         ]
+        // 擴建後，原本的航道可能變成陸地；只留在海上的船
+        let boats = plots.flatMap { plot -> [(CGPoint, String, CGFloat, CGFloat)] in
+            let center = Self.isoPoint(plot)
+            return fleet.map { (CGPoint(x: center.x + $0.0.x, y: center.y + $0.0.y), $0.1, $0.2, $0.3) }
+        }.filter { plots.count == 1 || !isOverIsland($0.0, margin: 1.25) }.prefix(5)
         let frame = IsleMiniatureRenderer.Frame.building
         for (index, spec) in boats.enumerated() {
             guard let image = IsleMiniatureCache.shared.sailboat(sail: spec.1, time: time) else { continue }
@@ -353,42 +427,59 @@ public final class ChronoIsle25DScene: SKScene {
         }
     }
 
-    private func addIsland(_ time: ResolvedTimeOfDay) {
+    private func addIslands(_ time: ResolvedTimeOfDay) {
         let frame = IsleMiniatureCache.islandFrame
-        let island = SKSpriteNode()
-        island.size = CGSize(width: CGFloat(frame.width), height: CGFloat(frame.height))
-        island.anchorPoint = CGPoint(x: 0.5, y: CGFloat(frame.below / frame.height))
-        island.zPosition = -100
-        islandLayer.addChild(island)
+        let islands = plots.map { plot -> SKSpriteNode in
+            let island = SKSpriteNode()
+            island.size = CGSize(width: CGFloat(frame.width), height: CGFloat(frame.height))
+            island.anchorPoint = CGPoint(x: 0.5, y: CGFloat(frame.below / frame.height))
+            island.position = Self.isoPoint(plot)
+            island.zPosition = -100
+            islandLayer.addChild(island)
+            return island
+        }
         if let ready = IsleMiniatureCache.shared.cachedSeaIsland(time: time) {
-            island.texture = SKTexture(image: ready)
+            let texture = SKTexture(image: ready)
+            for island in islands { island.texture = texture }
             return
         }
-        // 第一次要算零點幾秒，先放簡單底色，算好再淡入，不卡住畫面
-        let sand = SKShapeNode(path: shorePath(half: 3.3))
+        // 第一次要算零點幾秒，先放簡單底色，算好再淡入，不卡住畫面。所有島共用同一張圖，只算一次
+        let placeholder = SKNode()
+        placeholder.zPosition = -300
         let dim: CGFloat = time == .night ? 0.42 : time == .day ? 1 : 0.8
-        sand.fillColor = UIColor(red: 0.91 * dim, green: 0.82 * dim, blue: 0.70 * dim, alpha: 1)
-        sand.strokeColor = .clear
-        sand.position = CGPoint(x: 0, y: -16)
-        sand.zPosition = -300
-        let lawn = makeIsoDiamond(width: Self.tileW * 5.4, height: Self.tileH * 5.4)
-        lawn.fillColor = UIColor(red: 0.42 * dim, green: 0.70 * dim, blue: 0.48 * dim, alpha: 1)
-        lawn.strokeColor = .clear
-        lawn.zPosition = -299
-        islandLayer.addChild(sand)
-        islandLayer.addChild(lawn)
-        island.alpha = 0
-        Task { @MainActor [weak island, weak sand, weak lawn] in
+        for plot in plots {
+            let center = Self.isoPoint(plot)
+            let sand = SKShapeNode(path: shorePath(half: 3.3))
+            sand.fillColor = UIColor(red: 0.91 * dim, green: 0.82 * dim, blue: 0.70 * dim, alpha: 1)
+            sand.strokeColor = .clear
+            sand.position = CGPoint(x: center.x, y: center.y - 16)
+            let lawn = makeIsoDiamond(width: Self.tileW * 5.4, height: Self.tileH * 5.4)
+            lawn.fillColor = UIColor(red: 0.42 * dim, green: 0.70 * dim, blue: 0.48 * dim, alpha: 1)
+            lawn.strokeColor = .clear
+            lawn.position = center
+            lawn.zPosition = 1
+            placeholder.addChild(sand)
+            placeholder.addChild(lawn)
+        }
+        islandLayer.addChild(placeholder)
+        for island in islands { island.alpha = 0 }
+        Task { @MainActor [weak placeholder] in
             let image = await Task.detached(priority: .userInitiated) {
                 IsleMiniatureCache.shared.seaIsland(time: time)
             }.value
-            guard let island, let image else { return }
-            island.texture = SKTexture(image: image)
-            island.run(.fadeIn(withDuration: 0.25)) {
-                sand?.removeFromParent()
-                lawn?.removeFromParent()
-            }
+            guard let image else { return }
+            Self.reveal(islands, image: image, over: placeholder)
         }
+    }
+
+    /// 從一般函式啟動動畫，避免在 Task 裡選到 async 版本的 `run`。
+    private static func reveal(_ islands: [SKSpriteNode], image: UIImage, over placeholder: SKNode?) {
+        let texture = SKTexture(image: image)
+        for island in islands {
+            island.texture = texture
+            island.run(.fadeIn(withDuration: 0.25))
+        }
+        placeholder?.run(.sequence([.wait(forDuration: 0.3), .removeFromParent()]))
     }
 
     private func addSkyLife(_ time: ResolvedTimeOfDay) {
@@ -448,10 +539,10 @@ public final class ChronoIsle25DScene: SKScene {
     }
 
     /// 島民沿著草地外緣散步；後方兩邊走在建築後面，前方兩邊走在前面，不會穿牆。
-    private func addIslanders() {
+    private func addIslanders(at center: CGPoint) {
         let r: CGFloat = 2.62
-        let back = CGPoint(x: 0, y: r * Self.tileH), right = CGPoint(x: r * Self.tileW, y: 0)
-        let front = CGPoint(x: 0, y: -r * Self.tileH), left = CGPoint(x: -r * Self.tileW, y: 0)
+        let back = CGPoint(x: center.x, y: center.y + r * Self.tileH), right = CGPoint(x: center.x + r * Self.tileW, y: center.y)
+        let front = CGPoint(x: center.x, y: center.y - r * Self.tileH), left = CGPoint(x: center.x - r * Self.tileW, y: center.y)
         let route = [(back, CGFloat(-10)), (right, CGFloat(1500)), (front, CGFloat(1500)), (left, CGFloat(-10))]
         let outfits: [UIColor] = [
             UIColor(red: 0.98, green: 0.75, blue: 0.25, alpha: 1),
@@ -524,14 +615,18 @@ public final class ChronoIsle25DScene: SKScene {
     }
 
     func handleTap(at point: CGPoint) {
-        if let id = Self.building(at: point, in: placed, time: lastTime ?? .day) {
+        guard let stage else { return }
+        // 擺放中只認地塊：建築已變淡，被高樓擋住的空地也要點得到
+        if stage.carryingID == nil,
+           let id = Self.building(at: point, in: stage.buildings, time: stage.timeOfDay) {
             onSelectBuilding?(id)
-        } else if let tile = Self.tile(at: point) {
-            if let standing = placed.first(where: { $0.gridX == tile.x && $0.gridY == tile.y }) {
-                onSelectBuilding?(standing.id)
-            } else {
-                onSelectTile?(tile.x, tile.y)
-            }
+            return
+        }
+        guard let tile = Self.tile(at: point, plots: stage.plots) else { return }
+        if stage.carryingID == nil, let standing = stage.buildings.first(where: { $0.tile == tile }) {
+            onSelectBuilding?(standing.id)
+        } else {
+            onSelectTile?(tile)
         }
     }
 }

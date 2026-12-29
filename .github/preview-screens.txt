@@ -7,3 +7,8 @@ yearreview
 breach
 purpose
 postcard
+archipelago_3d
+archipelago_25d
+layout_3d
+layout_25d
+expansion

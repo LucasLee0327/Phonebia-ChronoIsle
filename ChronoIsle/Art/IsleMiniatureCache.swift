@@ -1,3 +1,4 @@
+import SpriteKit
 import SwiftUI
 import UIKit
 
@@ -48,30 +49,59 @@ public final class IsleMiniatureCache: @unchecked Sendable {
         backdrops.object(forKey: "island|\(time.rawValue)" as NSString)
     }
 
-    /// 把整座島合成一張圖（明信片、年度回顧）。請在背景執行緒呼叫。
-    public func islandSnapshot(buildings: [IsleBuildingInstance], time: ResolvedTimeOfDay) -> UIImage? {
-        guard let base = seaIsland(time: time) else { return nil }
+    /// 2.5D 木橋的取景範圍。
+    public static let bridgeFrame = IsleMiniatureRenderer.Frame(halfWidth: 70, above: 54, below: 52)
+
+    public func seaBridge(alongX: Bool, time: ResolvedTimeOfDay) -> UIImage? {
+        let key = "bridge|\(alongX)|\(time.rawValue)" as NSString
+        if let hit = backdrops.object(forKey: key) { return hit }
+        guard let image = Self.image(
+            IsleScenery.bridge(pitch: IsleGeometry.seaPitch, alongX: alongX, footing: -0.45, time: time).fixed, time: time,
+            frame: Self.bridgeFrame, scale: 2, contactShadow: false
+        ) else { return nil }
+        backdrops.setObject(image, forKey: key)
+        return image
+    }
+
+    /// 把整個群島合成一張圖（明信片、年度回顧）。請在背景執行緒呼叫。
+    public func islandSnapshot(buildings: [IsleBuildingInstance], plots: [IslePlot] = [.home], time: ResolvedTimeOfDay) -> UIImage? {
+        guard !plots.isEmpty, let base = seaIsland(time: time) else { return nil }
         let island = Self.islandFrame, frame = IsleMiniatureRenderer.Frame.building
-        let size = CGSize(width: CGFloat(island.width), height: CGFloat(island.height))
+        let pitch = IsleGeometry.seaPitch
+        func screen(_ spot: (x: Float, z: Float)) -> CGPoint {
+            CGPoint(
+                x: CGFloat((spot.x - spot.z) * IsleMiniatureRenderer.tileHalfWidth),
+                y: CGFloat((spot.x + spot.z) * IsleMiniatureRenderer.tileHalfHeight)
+            )
+        }
+        func rect(_ foot: CGPoint, _ frame: IsleMiniatureRenderer.Frame) -> CGRect {
+            CGRect(
+                x: foot.x - CGFloat(frame.halfWidth), y: foot.y - CGFloat(frame.above),
+                width: CGFloat(frame.width), height: CGFloat(frame.height)
+            )
+        }
+        let grounds = plots.map { rect(screen(IsleGeometry.position(of: $0, pitch: pitch)), island) }
+        let canvas = grounds.dropFirst().reduce(grounds[0]) { $0.union($1) }
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 3
+        // 群島越大，每點像素越少，成品大小與記憶體維持在差不多的水準
+        format.scale = max(1, min(3, 3 * grounds[0].width * 1.6 / canvas.width))
         format.opaque = false
         let standing = buildings
-            .filter { !$0.isInWarehouse }
-            .sorted { ($0.gridX + $0.gridY, $0.gridX) < ($1.gridX + $1.gridY, $1.gridX) }
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            base.draw(in: CGRect(origin: .zero, size: size))
+            .filter { !$0.isInWarehouse && plots.contains($0.tile.plot) }
+            .sorted { a, b in
+                let p = a.tile, q = b.tile
+                return (p.localX + p.localY, p.localX) < (q.localX + q.localY, q.localX)
+            }
+        return UIGraphicsImageRenderer(size: canvas.size, format: format).image { context in
+            context.cgContext.translateBy(x: -canvas.minX, y: -canvas.minY)
+            for ground in grounds { base.draw(in: ground) }
+            for bridge in IsleGeometry.bridges(between: plots) {
+                let foot = screen(IsleGeometry.position(of: bridge, pitch: pitch))
+                seaBridge(alongX: bridge.alongX, time: time)?.draw(in: rect(foot, Self.bridgeFrame))
+            }
             for item in standing {
-                guard let art = still(for: item, time: time) else { continue }
-                let x = Float(item.gridX - 2), z = Float(item.gridY - 2)
-                let foot = CGPoint(
-                    x: CGFloat(island.halfWidth + (x - z) * IsleMiniatureRenderer.tileHalfWidth),
-                    y: CGFloat(island.above + (x + z) * IsleMiniatureRenderer.tileHalfHeight)
-                )
-                art.draw(in: CGRect(
-                    x: foot.x - CGFloat(frame.halfWidth), y: foot.y - CGFloat(frame.above),
-                    width: CGFloat(frame.width), height: CGFloat(frame.height)
-                ))
+                let foot = screen(IsleGeometry.position(of: item.tile, pitch: pitch))
+                still(for: item, time: time)?.draw(in: rect(foot, frame))
             }
         }
     }
@@ -85,10 +115,11 @@ public final class IsleMiniatureCache: @unchecked Sendable {
     }
 
     private init() {
-        backdrops.countLimit = 24
+        backdrops.countLimit = 32
         masks.countLimit = 160
         stills.countLimit = 220
-        loops.countLimit = 24
+        // 群島擴建後同時上場的款式變多；同款共用同一份影格
+        loops.countLimit = 48
     }
 
     /// 外觀只取決於造型與狀態，不看座標；同款建築共用圖片。
@@ -118,6 +149,8 @@ public final class IsleMiniatureCache: @unchecked Sendable {
         public let secondsPerFrame: Double
         /// 影格在取景框內的位置（點，左上原點）。
         public let rect: CGRect
+        /// 同款建築共用貼圖，蓋得再多也不會重複佔記憶體。只在主執行緒使用。
+        @MainActor private(set) lazy var textures: [SKTexture] = frames.map { SKTexture(image: $0) }
 
         init(frames: [UIImage], secondsPerFrame: Double, rect: CGRect) {
             self.frames = frames

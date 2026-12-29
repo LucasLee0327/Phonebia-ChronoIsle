@@ -78,9 +78,9 @@ public struct IsleYearInReviewView: View {
         }
         .preferredColorScheme(.dark)
         .task {
-            let buildings = store.state.isleWorld.placedBuildings
+            let world = store.state.isleWorld
             island = await Task.detached(priority: .userInitiated) {
-                IsleMiniatureCache.shared.islandSnapshot(buildings: buildings, time: .dusk)
+                IsleMiniatureCache.shared.islandSnapshot(buildings: world.placedBuildings, plots: world.plots, time: .dusk)
             }.value
         }
     }

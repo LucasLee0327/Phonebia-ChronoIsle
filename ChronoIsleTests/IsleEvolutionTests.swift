@@ -141,9 +141,8 @@ final class IsleEvolutionTests: XCTestCase {
     func testIsoTilesRoundTripAndRejectOffIslandTaps() {
         for gx in 0..<5 {
             for gy in 0..<5 {
-                let tile = ChronoIsle25DScene.tile(at: ChronoIsle25DScene.isoPoint(gx: gx, gy: gy))
-                XCTAssertEqual(tile?.x, gx)
-                XCTAssertEqual(tile?.y, gy)
+                let tile = IsleTile(gx, gy)
+                XCTAssertEqual(ChronoIsle25DScene.tile(at: ChronoIsle25DScene.isoPoint(tile)), tile)
             }
         }
         XCTAssertNil(ChronoIsle25DScene.tile(at: CGPoint(x: 2000, y: 0)))
@@ -153,7 +152,7 @@ final class IsleEvolutionTests: XCTestCase {
         let key = IsleBuildingCatalog.allEntries[0].key
         let back = IsleBuildingInstance(buildingKey: key, gridX: 1, gridY: 1)
         let front = IsleBuildingInstance(buildingKey: key, gridX: 3, gridY: 3)
-        let foot = ChronoIsle25DScene.isoPoint(gx: 3, gy: 3)
+        let foot = ChronoIsle25DScene.isoPoint(IsleTile(3, 3))
         let hit = CGPoint(x: foot.x, y: foot.y + 8)
         XCTAssertEqual(ChronoIsle25DScene.building(at: hit, in: [front, back], time: .day), front.id)
         XCTAssertNil(ChronoIsle25DScene.building(at: CGPoint(x: 900, y: 900), in: [front, back], time: .day))

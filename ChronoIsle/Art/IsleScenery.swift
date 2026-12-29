@@ -154,10 +154,11 @@ public enum IsleScenery {
         let wood = IslePaint(0.80, 0.66, 0.48)
         for (yaw, skip) in [(Float(0), -1), (Float.pi / 2, 3)] {
             s.at(0, -0.035, 0, yaw: yaw) {
-                for i in 0..<11 {
+                // 第 7 根柱子的位置留給橋頭
+                for i in 0..<11 where i != 7 {
                     let x = -2.25 + Float(i) * 0.45
                     s.box(0.045, 0.19, 0.045, x, 0, -2.80, wood, bevel: 0.008)
-                    if i < 10, i != skip {
+                    if i < 10, i != skip, i != 6 {
                         s.box(0.45, 0.026, 0.018, x + 0.225, 0.06, -2.80, wood.shade(-0.08), bevel: 0.004)
                         s.box(0.45, 0.026, 0.018, x + 0.225, 0.125, -2.80, wood.shade(-0.08), bevel: 0.004)
                     }
@@ -174,10 +175,10 @@ public enum IsleScenery {
         roundTree(s, -2.62, y, 2.55, 0.95, blossom)
         pine(s, -2.74, y, 1.75, 0.8)
         roundTree(s, 2.62, y, 2.60, 0.62, green.shade(0.1))
-        for (x, z, r) in [(Float(2.74), Float(1.55), Float(0.11)), (-1.6, 2.78, 0.10), (1.35, 2.80, 0.08), (-2.78, 0.2, 0.09), (2.76, -0.95, 0.09), (0.2, -2.78, 0.09)] {
+        for (x, z, r) in [(Float(2.74), Float(1.55), Float(0.11)), (-1.6, 2.78, 0.10), (1.62, 2.80, 0.08), (-2.78, 0.2, 0.09), (2.74, -2.28, 0.09), (0.2, -2.78, 0.09)] {
             rock(s, r, x, y, z)
         }
-        for (x, z, c) in [(Float(-0.6), Float(2.76), "#F9A8D4"), (2.10, 2.76, "#FDE68A"), (2.76, 0.85, "#C4B5FD"), (-2.76, 1.05, "#FDBA74"), (2.76, -1.45, "#F9A8D4"), (-2.76, -1.0, "#FDE68A")] {
+        for (x, z, c) in [(Float(-0.6), Float(2.76), "#F9A8D4"), (2.10, 2.76, "#FDE68A"), (2.76, 0.85, "#C4B5FD"), (-2.76, 1.05, "#FDBA74"), (2.76, -1.55, "#F9A8D4"), (-2.76, -1.55, "#FDE68A")] {
             flowers(s, x, y, z, IslePaint(hex: c))
         }
         for (x, z) in [(Float(0.65), Float(2.78)), (-2.15, 2.78), (2.78, 2.10), (2.78, -0.55)] { lantern(s, x, y, z, time) }
@@ -289,8 +290,8 @@ public enum IsleScenery {
         palm(s, 2.98, -0.28, -2.62, 1.05, lean: V3(0.20, 0, -0.12))
         palm(s, -2.86, -0.28, -2.80, 0.95, lean: V3(-0.10, 0, -0.18))
         palm(s, -2.20, -0.28, -3.02, 0.75, lean: V3(0.16, 0, -0.14))
-        pine(s, -2.98, -0.28, -1.0, 0.8)
-        for (x, z, r) in [(Float(3.12), Float(-0.9), Float(0.13)), (3.02, 2.62, 0.12), (2.62, 3.06, 0.09), (-3.08, 0.9, 0.11), (0.9, -3.08, 0.12), (3.42, -1.2, 0.09), (-3.4, -2.2, 0.12)] {
+        pine(s, -2.98, -0.28, -0.1, 0.8)
+        for (x, z, r) in [(Float(3.12), Float(-1.75), Float(0.13)), (3.02, 2.62, 0.12), (2.62, 3.06, 0.09), (-3.08, 0.9, 0.11), (0.1, -3.08, 0.12), (3.42, -2.0, 0.09), (-3.4, -2.2, 0.12)] {
             rock(s, r, x, -0.36, z)
         }
         // 碼頭（往左前方伸出）
@@ -316,11 +317,45 @@ public enum IsleScenery {
         }
         s.box(0.16, 0.012, 0.34, 3.08, -0.325, 1.62, IslePaint(0.36, 0.72, 0.88), bevel: 0.002)
         s.box(0.165, 0.013, 0.05, 3.08, -0.325, 1.62, IslePaint(0.98, 0.95, 0.88), bevel: 0)
-        for (x, z, c) in [(Float(1.4), Float(3.06), "#FB923C"), (0.4, 3.14, "#F9A8D4"), (3.14, 0.35, "#FDE68A")] {
+        for (x, z, c) in [(Float(1.6), Float(3.06), "#FB923C"), (0.4, 3.14, "#F9A8D4"), (3.14, 0.35, "#FDE68A")] {
             for i in 0..<5 {
                 let a = Float(i) / 5 * 2 * .pi
                 s.ball(0.024, x + cos(a) * 0.03, -0.345, z + sin(a) * 0.03, IslePaint(hex: c), sy: 0.4, seg: 6)
             }
+        }
+        return s.model
+    }
+
+    /// 連接兩座島的木拱橋。原點在橋面中央下方、與草地同高；`alongX` 決定方向。
+    public static func bridge(pitch: Float, alongX: Bool, footing: Float, time: ResolvedTimeOfDay) -> IsleModel {
+        let s = IsleSculptor()
+        let wood = IslePaint(0.78, 0.58, 0.39), rope = IslePaint(0.95, 0.90, 0.78)
+        // 兩端各踏進草地一點點
+        let half = pitch / 2 - 2.58
+        let steps = max(6, Int((half * 2 / 0.13).rounded()))
+        func arch(_ t: Float) -> Float { 0.02 + 0.20 * (1 - t * t) }
+        s.at(0, 0, 0, yaw: alongX ? .pi / 2 : 0) {
+            for i in 0..<steps {
+                let t = (Float(i) + 0.5) / Float(steps) * 2 - 1
+                s.box(0.48, 0.03, half * 2 / Float(steps) * 0.86, 0, arch(t), t * half, wood.shade(i % 2 == 0 ? 0.08 : -0.05), bevel: 0.004)
+            }
+            for side in [Float(-0.24), 0.24] {
+                var last: V3?
+                for i in 0...6 {
+                    let t = Float(i) / 3 - 1, z = t * half * 0.97
+                    s.cyl(0.018, 0.17, side, arch(t), z, wood.shade(-0.22), seg: 6)
+                    let top = V3(side, arch(t) + 0.15, z)
+                    if let last { s.rod(last, top, 0.010, rope, seg: 5) }
+                    last = top
+                }
+                // 橋墩只立在中段，兩端直接搭在草地上
+                if footing < 0 {
+                    for t in [Float(-0.42), 0.42] {
+                        s.cyl(0.030, arch(t) - footing, side * 0.8, footing, t * half, wood.shade(-0.32), seg: 7)
+                    }
+                }
+            }
+            lantern(s, 0.24, arch(0) + 0.02, 0, time)
         }
         return s.model
     }

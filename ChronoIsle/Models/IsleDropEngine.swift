@@ -80,19 +80,28 @@ public enum IsleDropEngine {
         !def.isConditionalEasterEgg || def.canDropRandomly || knownKeys.contains(def.key)
     }
 
-    /// Finds the first unoccupied (x, y) tile in a pleasing center-outward spiral on the 5×5 island.
-    public static func nextEmptyTile(in world: IsleWorldState) -> (x: Int, y: Int)? {
-        let occupied = Set(world.placedBuildings.map { "\($0.gridX),\($0.gridY)" })
-        let candidates: [(Int, Int)] = (0..<IsleBuildingCatalog.gridSize).flatMap { x in
-            (0..<IsleBuildingCatalog.gridSize).map { y in (x, y) }
-        }.sorted { lhs, rhs in
-            let dl = abs(lhs.0 - 2) + abs(lhs.1 - 2)
-            let dr = abs(rhs.0 - 2) + abs(rhs.1 - 2)
-            if dl != dr { return dl < dr }
-            if lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
-            return lhs.0 < rhs.0
+    /// 下一個自動落成的位置：先用最新開墾的島，並避開正前方、正後方已有建築的格子，
+    /// 新建築才不會一落成就被擋住。
+    public static func nextEmptyTile(in world: IsleWorldState) -> IsleTile? {
+        let occupied = Set(world.placedBuildings.map(\.tile))
+        // 螢幕上會互相遮擋的相對位置與嚴重程度；正對角（同一直線上）最嚴重
+        let shadows: [(Int, Int, Int)] = [(1, 1, 8), (1, 0, 4), (0, 1, 4), (2, 2, 2), (2, 1, 1), (1, 2, 1)]
+        func crowding(_ tile: IsleTile) -> Int {
+            shadows.reduce(0) { sum, shadow in
+                // 只看同一座島：島與島之間隔著海，不會互相擋
+                [IsleTile(tile.x + shadow.0, tile.y + shadow.1), IsleTile(tile.x - shadow.0, tile.y - shadow.1)]
+                    .reduce(sum) { $0 + ($1.plot == tile.plot && occupied.contains($1) ? shadow.2 : 0) }
+            }
         }
-        return candidates.first { !occupied.contains("\($0.0),\($0.1)") }
+        for plot in world.plots.reversed() {
+            let open = plot.tiles.filter { !occupied.contains($0) }
+            let ranked = open.map { tile in
+                (tile, crowding(tile), abs(tile.localX - 2) + abs(tile.localY - 2))
+            }
+            // tiles 本身的順序固定，min 會取第一個最小值，結果永遠一致
+            if let best = ranked.min(by: { ($0.1, $0.2) < ($1.1, $1.2) }) { return best.0 }
+        }
+        return nil
     }
 
     public static func pickBuildingDefinition(
@@ -254,17 +263,99 @@ public enum IsleDropEngine {
         toY gy: Int,
         in world: inout IsleWorldState
     ) -> Bool {
-        guard (0..<IsleBuildingCatalog.gridSize).contains(gx),
-              (0..<IsleBuildingCatalog.gridSize).contains(gy),
-              let idx = world.buildings.firstIndex(where: { $0.id == id }) else {
-            return false
-        }
-        let occupied = world.placedBuildings.contains { $0.id != id && $0.gridX == gx && $0.gridY == gy }
-        guard !occupied else { return false }
-        world.buildings[idx].gridX = gx
-        world.buildings[idx].gridY = gy
+        let tile = IsleTile(gx, gy)
+        guard world.isLand(tile), let idx = world.buildings.firstIndex(where: { $0.id == id }) else { return false }
+        if let standing = world.building(at: tile), standing.id != id { return false }
+        world.buildings[idx].tile = tile
         world.buildings[idx].isInWarehouse = false
         return true
+    }
+
+    public enum Placement: Equatable, Sendable {
+        case placed
+        /// 和島上另一棟對調。
+        case swapped(UUID)
+        /// 從倉庫拿出來，換原本那棟進倉庫。
+        case replaced(UUID)
+    }
+
+    /// 擺設模式的擺放：空地直接放；有建築就對調，從倉庫來的則把原本那棟換回倉庫。
+    @discardableResult
+    public static func place(id: UUID, at tile: IsleTile, in world: inout IsleWorldState) -> Placement? {
+        guard let idx = world.buildings.firstIndex(where: { $0.id == id }) else { return nil }
+        guard let other = world.building(at: tile), other.id != id,
+              let otherIdx = world.buildings.firstIndex(where: { $0.id == other.id }) else {
+            return moveBuilding(id: id, toX: tile.x, toY: tile.y, in: &world) ? .placed : nil
+        }
+        let fromWarehouse = world.buildings[idx].isInWarehouse
+        if fromWarehouse {
+            world.buildings[otherIdx].isInWarehouse = true
+        } else {
+            world.buildings[otherIdx].tile = world.buildings[idx].tile
+        }
+        world.buildings[idx].tile = tile
+        world.buildings[idx].isInWarehouse = false
+        return fromWarehouse ? .replaced(other.id) : .swapped(other.id)
+    }
+
+    /// 重新安排一座島，讓每棟盡量不被擋住。
+    public static func tidy(_ plot: IslePlot, in world: inout IsleWorldState) {
+        let spots = IsleSightline.arrangement(of: world.buildings(on: plot), on: plot)
+        for index in world.buildings.indices {
+            if let tile = spots[world.buildings[index].id] { world.buildings[index].tile = tile }
+        }
+    }
+
+    /// 平均分配到每座島，再逐島整理。只搬必要的棟數，倉庫不動。
+    public static func tidyAll(in world: inout IsleWorldState) {
+        while true {
+            let counts = world.plots.map { world.buildings(on: $0).count }
+            guard let most = counts.max(), let least = counts.min(), most - least > 1,
+                  let from = counts.firstIndex(of: most), let to = counts.firstIndex(of: least),
+                  let moving = world.buildings.lastIndex(where: { !$0.isInWarehouse && $0.tile.plot == world.plots[from] }),
+                  let spot = world.plots[to].tiles.first(where: { world.building(at: $0) == nil }) else { break }
+            world.buildings[moving].tile = spot
+        }
+        for plot in world.plots { tidy(plot, in: &world) }
+    }
+
+    /// 某一刻的擺設，給「復原」用。
+    public struct Layout: Equatable, Sendable {
+        struct Spot: Equatable, Sendable {
+            let tile: IsleTile
+            let isInWarehouse: Bool
+        }
+        let spots: [UUID: Spot]
+
+        public init(_ world: IsleWorldState) {
+            spots = Dictionary(
+                world.buildings.map { ($0.id, Spot(tile: $0.tile, isInWarehouse: $0.isInWarehouse)) },
+                uniquingKeysWith: { first, _ in first }
+            )
+        }
+    }
+
+    /// 只還原位置。擺設途中新落成的建築若剛好卡位，讓它改到別的空格，沒有空格才進倉庫。
+    public static func restore(_ layout: Layout, in world: inout IsleWorldState) {
+        var taken: Set<IsleTile> = []
+        var newcomers: [Int] = []
+        for index in world.buildings.indices {
+            guard let spot = layout.spots[world.buildings[index].id] else {
+                if !world.buildings[index].isInWarehouse { newcomers.append(index) }
+                continue
+            }
+            world.buildings[index].tile = spot.tile
+            world.buildings[index].isInWarehouse = spot.isInWarehouse
+            if !spot.isInWarehouse { taken.insert(spot.tile) }
+        }
+        for index in newcomers where !taken.insert(world.buildings[index].tile).inserted {
+            world.buildings[index].isInWarehouse = true
+            if let free = nextEmptyTile(in: world) {
+                world.buildings[index].tile = free
+                world.buildings[index].isInWarehouse = false
+                taken.insert(free)
+            }
+        }
     }
 
     @discardableResult

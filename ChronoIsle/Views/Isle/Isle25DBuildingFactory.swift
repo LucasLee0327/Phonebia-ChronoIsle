@@ -92,7 +92,7 @@ public enum Isle25DBuildingFactory {
             }.value
             guard let root, let loop = loaded else { return }
             let frame = IsleMiniatureRenderer.Frame.building
-            let textures = loop.frames.map { SKTexture(image: $0) }
+            let textures = loop.textures
             let sprite = SKSpriteNode(texture: textures[0], size: loop.rect.size)
             sprite.anchorPoint = CGPoint(
                 x: (CGFloat(frame.halfWidth) - loop.rect.minX) / loop.rect.width,
