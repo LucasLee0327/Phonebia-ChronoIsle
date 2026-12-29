@@ -15,6 +15,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.19",
+          "buildVersion": "19",
+          "date": "2026-12-29T06:02:56Z",
+          "localizedDescription": "Merge pull request #6 from LucasLee0327/claude/pensive-fermat-3kz63p\n\nfeat(isle): 擴建不同形狀的島，並可自由擺設建築",
+          "downloadURL": "https://github.com/LucasLee0327/Phonebia-ChronoIsle/releases/download/v1.0.19/ChronoIsle-1.0.19-unsigned.ipa",
+          "size": 2853444,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.16",
           "buildVersion": "16",
           "date": "2026-12-28T16:48:49Z",
