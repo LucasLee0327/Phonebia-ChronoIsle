@@ -32,7 +32,7 @@ public struct IsleExpansionSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .preferredColorScheme(.dark)
     }
 
@@ -83,9 +83,12 @@ public struct IsleExpansionSheet: View {
             Text(world.plotName(land.plot)).font(IsleTheme.display(12, weight: .bold))
             Text("\(world.buildings(on: land.plot).count)/\(land.shape.capacity)").font(IsleTheme.numeric(11, weight: .bold))
         }
-        .foregroundStyle(IsleTheme.deepOceanSlate)
+        .foregroundStyle(IsleTheme.foamIvory)
+        .shadow(color: IsleTheme.deepOceanSlate, radius: 2)
         .frame(width: Self.cell.width - 6, height: Self.cell.height - 4)
-        .background(IsleTheme.islandMint, in: IsleShapeIcon(shape: land.shape))
+        // 島形調暗當底：環礁、月牙中間是空的，字要在哪裡都看得清楚
+        .background(IsleTheme.islandMint.opacity(0.45), in: IsleShapeIcon(shape: land.shape))
+        .background(IsleTheme.islandSurface, in: IsleDiamond())
         .contentShape(IsleDiamond())
     }
 
