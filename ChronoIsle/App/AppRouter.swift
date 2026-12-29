@@ -41,6 +41,12 @@ public final class AppRouter {
     public var presentQuickLockSheet: Bool = false
     public var presentYearInReview: Bool = false
     public var presentPostcardShare: Bool = false
+    public var presentExpansion: Bool = false
+    public var layoutEditor: IsleLayoutEditorView.Request?
+    /// 首頁正在看的島；nil 表示跟著最近落成的建築走。
+    public var islandFocus: IsleFocus?
+    /// 首頁下方的面板（計時器、社群入口、今日數字）是否拉開。
+    public var isHomePanelOpen: Bool = false
     /// 開放時段打開容易分心的 App 時，先問要做什麼。
     public var purposeGateApp: MonitoredApp?
 
@@ -53,6 +59,8 @@ public final class AppRouter {
         presentQuickLockSheet = false
         presentYearInReview = false
         presentPostcardShare = false
+        presentExpansion = false
+        layoutEditor = nil
     }
 
     /// 設定精靈正在測試捷徑時不打斷，讓使用者切回來就看到測試結果。

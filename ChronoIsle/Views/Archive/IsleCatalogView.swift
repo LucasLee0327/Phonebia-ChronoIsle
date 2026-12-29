@@ -153,7 +153,7 @@ public struct IsleCatalogView: View {
                         Text(gift.earnedReason)
                             .font(IsleTheme.display(14, weight: .semibold))
                             .foregroundStyle(IsleTheme.foamIvory)
-                        Text(gift.isInWarehouse ? "存放於倉庫" : "已空投於 (\(gift.gridX), \(gift.gridY))")
+                        Text(gift.isInWarehouse ? "存放於倉庫" : "位在\(store.state.isleWorld.placeName(gift.tile))")
                             .font(IsleTheme.body(11))
                             .foregroundStyle(IsleTheme.mistSecondary)
                     }
@@ -188,7 +188,7 @@ public struct IsleCatalogView: View {
                         Text(ruin.definition.name)
                             .font(IsleTheme.display(14, weight: .bold))
                             .foregroundStyle(IsleTheme.foamIvory)
-                        Text("座標 (\(ruin.gridX), \(ruin.gridY)) · 可免費重建")
+                        Text("\(ruin.isInWarehouse ? "存放於倉庫" : store.state.isleWorld.placeName(ruin.tile)) · 可免費重建")
                             .font(IsleTheme.body(11))
                             .foregroundStyle(IsleTheme.mistSecondary)
                     }
@@ -218,7 +218,7 @@ public struct IsleCatalogView: View {
         return VStack(alignment: .leading, spacing: 8) {
             IsleSectionHeader("WAREHOUSE", title: "倉庫裡的建築", trailing: "\(stored.count) 棟")
             if isFull {
-                Text("島上 25 格已滿。先在島上點一棟建築「收回倉庫」，就能換這些上場。")
+                Text("島上 \(world.capacity) 格已滿。到「今日島嶼」點「擺設」就能換這些上場，或「擴建」接一座新島。")
                     .font(IsleTheme.body(12))
                     .foregroundStyle(IsleTheme.mistSecondary)
             }

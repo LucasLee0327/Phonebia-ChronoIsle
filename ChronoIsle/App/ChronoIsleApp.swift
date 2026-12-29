@@ -32,6 +32,12 @@ public struct ChronoIsleApp: App {
                 .fullScreenCover(item: $router.purposeGateApp) { app in
                     PurposeGateView(app: app)
                 }
+                .fullScreenCover(item: $router.layoutEditor) { request in
+                    IsleLayoutEditorView(request: request)
+                }
+                .sheet(isPresented: $router.presentExpansion) {
+                    IsleExpansionSheet()
+                }
                 .sheet(isPresented: $router.presentPostcardShare) {
                     IslePostcardShareView()
                 }
@@ -134,11 +140,29 @@ public struct ChronoIsleApp: App {
             store.setRendererStyle(.sky3D)
             store.setTimeOfDayPreference(.dusk)
             router.selectedTab = .island
+        case "home_panel":
+            store.loadShowcaseIslandIfEmptyForCIScreenshot()
+            store.setRendererStyle(.sky3D)
+            store.setTimeOfDayPreference(.night)
+            router.selectedTab = .island
+            router.isHomePanelOpen = true
         case "home_25d":
             store.loadShowcaseIslandIfEmptyForCIScreenshot()
             store.setRendererStyle(.sea25D)
             store.setTimeOfDayPreference(.day)
             router.selectedTab = .island
+        case "archipelago_3d", "archipelago_25d", "layout_3d", "layout_25d", "expansion":
+            store.loadArchipelagoForCIScreenshot()
+            store.setRendererStyle(target.hasSuffix("3d") ? .sky3D : .sea25D)
+            store.setTimeOfDayPreference(.day)
+            router.selectedTab = .island
+            switch target {
+            case "layout_3d", "layout_25d":
+                let stored = store.state.isleWorld.warehouseBuildings.first?.id
+                router.layoutEditor = .init(focus: .plot(.home), carryingID: target == "layout_3d" ? stored : nil)
+            case "expansion": router.presentExpansion = true
+            default: router.islandFocus = .all
+            }
         case "defense":
             router.selectedTab = .defense
         case "catalog":

@@ -78,9 +78,15 @@ jobs:
           xcrun simctl install "$SIM_UDID" "$APP"
           for screen in $(cat .github/preview-screens.txt); do
             xcrun simctl launch --terminate-running-process "$SIM_UDID" com.phonebia.isle --preview-screen "$screen" || true
-            sleep 6
-            xcrun simctl io "$SIM_UDID" screenshot "/tmp/$screen.png" || true
-            [ -f "/tmp/$screen.png" ] && sips -Z 1300 -s format jpeg -s formatOptions 72 "/tmp/$screen.png" --out "build/screenshots/$screen.jpg" >/dev/null
+            # 機器忙的時候 App 還沒畫出來就會拍到空白；檔案太小就多等一下重拍
+            for try in 1 2 3 4; do
+              sleep $((try * 6))
+              xcrun simctl io "$SIM_UDID" screenshot "/tmp/$screen.png" || true
+              [ -f "/tmp/$screen.png" ] || continue
+              sips -Z 1300 -s format jpeg -s formatOptions 72 "/tmp/$screen.png" --out "build/screenshots/$screen.jpg" >/dev/null
+              [ "$(stat -f %z "build/screenshots/$screen.jpg")" -gt 30000 ] && break
+              echo "$screen looks blank, retrying"
+            done
           done
           ls -lh build/screenshots
 

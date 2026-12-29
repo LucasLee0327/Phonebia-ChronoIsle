@@ -59,15 +59,17 @@ enum IsleSkyPainter {
         context.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
     }
 
-    static func backdrop(for time: ResolvedTimeOfDay) -> UIImage {
-        let size = CGSize(width: 390, height: 340)
+    /// 依畫面比例畫，直式滿版時月亮才不會被拉成橢圓。
+    static func backdrop(for time: ResolvedTimeOfDay, filling view: CGSize = CGSize(width: 390, height: 340)) -> UIImage {
+        let ratio = max(0.5, min(2.4, view.height / max(1, view.width)))
+        let size = CGSize(width: 390, height: (390 * ratio).rounded())
         let sky = palette(for: time)
         return UIGraphicsImageRenderer(size: size).image { ctx in
             let context = ctx.cgContext
             fillGradient(context, [sky.top, sky.middle, sky.bottom], [0, 0.55, 1], height: size.height)
             switch time {
             case .night, .dawn:
-                let count = time == .night ? 90 : 22
+                let count = Int(CGFloat(time == .night ? 90 : 22) * size.height / 340)
                 for i in 0..<count {
                     let x = CGFloat(IsleScenery.noise(i, 101)) * size.width
                     let y = CGFloat(IsleScenery.noise(i, 202)) * size.height * (time == .night ? 0.95 : 0.35)

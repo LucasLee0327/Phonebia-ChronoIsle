@@ -314,8 +314,8 @@ public final class PhonebiaStore {
                 repairedMsg = "，並重建了「\(repaired.definition.name)」"
             }
             statusBannerMessage = gift.isInWarehouse
-                ? "完工！新禮盒已送入倉庫\(repairedMsg)"
-                : "完工！新禮盒已空投至空島 (\(gift.gridX), \(gift.gridY))\(repairedMsg)"
+                ? "完工！島上滿了，新禮盒先送入倉庫\(repairedMsg)"
+                : "完工！新禮盒已空投到\(state.isleWorld.placeName(gift.tile))\(repairedMsg)"
             LiveActivityManager.shared.endAllBuildActivities()
             AlarmKitScheduler.shared.cancelFilmingCompletion()
             changed = true
@@ -1391,6 +1391,42 @@ public final class PhonebiaStore {
         let ok = IsleDropEngine.moveToWarehouse(id: id, in: &state.isleWorld)
         if ok { save() }
         return ok
+    }
+
+    /// 擺設模式：放到空地、對調，或從倉庫換上場。
+    @discardableResult
+    public func placeBuilding(id: UUID, at tile: IsleTile) -> IsleDropEngine.Placement? {
+        let result = IsleDropEngine.place(id: id, at: tile, in: &state.isleWorld)
+        if result != nil { save() }
+        return result
+    }
+
+    /// 套用一份擺設（自動整理的結果，或復原）。只動位置，不碰建築本身與新落成的禮盒。
+    public func applyLayout(_ layout: IsleDropEngine.Layout) {
+        IsleDropEngine.restore(layout, in: &state.isleWorld)
+        save()
+    }
+
+    @discardableResult
+    public func expandIsland(at slot: IslePlot, shape: IsleShape) -> Bool {
+        let ok = IsleExpansion.expand(&state.isleWorld, at: slot, shape: shape)
+        if ok { save() }
+        return ok
+    }
+
+    /// 截圖用：三座島、部分建築還在倉庫。
+    public func loadArchipelagoForCIScreenshot(now: Date = Date()) {
+        var world = IsleDropEngine.seededShowcaseWorld(now: now)
+        world.lands = [.home, IsleLand(IslePlot(1, 0), .heart), IsleLand(IslePlot(0, 1), .crescent), IsleLand(IslePlot(0, -1), .atoll)]
+        for (index, def) in IsleBuildingCatalog.allEntries.enumerated() where !world.discoveredKeys.contains(def.key) {
+            let tile = index % 5 == 0 ? nil : IsleDropEngine.nextEmptyTile(in: world)
+            world.buildings.append(IsleBuildingInstance(
+                buildingKey: def.key, gridX: tile?.x ?? 0, gridY: tile?.y ?? 0, unlockedAt: now, isInWarehouse: tile == nil
+            ))
+            world.discoveredKeys.insert(def.key)
+        }
+        world.totalGiftsUnboxed = 84
+        state.isleWorld = world
     }
 
     public func loadShowcaseIslandIfEmptyForCIScreenshot(now: Date = Date()) {

@@ -3,12 +3,12 @@ import SwiftUI
 public struct IsleTileInspectorSheet: View {
     public enum Target: Identifiable {
         case building(UUID)
-        case emptyTile(x: Int, y: Int)
+        case emptyTile(IsleTile)
 
         public var id: String {
             switch self {
             case .building(let uuid): return "b_\(uuid.uuidString)"
-            case .emptyTile(let x, let y): return "t_\(x)_\(y)"
+            case .emptyTile(let tile): return "t_\(tile.x)_\(tile.y)"
             }
         }
     }
@@ -41,8 +41,8 @@ public struct IsleTileInspectorSheet: View {
                             Text("找不到此建築物件")
                                 .foregroundStyle(IsleTheme.mistSecondary)
                         }
-                    case .emptyTile(let gx, let gy):
-                        emptyTileView(gx: gx, gy: gy)
+                    case .emptyTile(let tile):
+                        emptyTileView(tile)
                     }
                 }
                 .padding(20)
@@ -65,8 +65,8 @@ public struct IsleTileInspectorSheet: View {
             guard let b = store.state.isleWorld.buildings.first(where: { $0.id == id }) else { return "建築資訊" }
             if b.isGiftBox { return "待拆驚喜禮盒" }
             return b.definition.name
-        case .emptyTile(let x, let y):
-            return "空地 · 第 \(y + 1) 排第 \(x + 1) 格"
+        case .emptyTile(let tile):
+            return "空地 · \(store.state.isleWorld.placeName(tile))"
         }
     }
 
@@ -129,7 +129,7 @@ public struct IsleTileInspectorSheet: View {
                         Text("座標位置")
                             .foregroundStyle(IsleTheme.mistSecondary)
                         Spacer()
-                        Text("第 \(b.gridY + 1) 排 · 第 \(b.gridX + 1) 格")
+                        Text(b.isInWarehouse ? "倉庫" : store.state.isleWorld.placeName(b.tile))
                             .foregroundStyle(IsleTheme.foamIvory)
                     }
                     HStack {
@@ -182,7 +182,7 @@ public struct IsleTileInspectorSheet: View {
                     dismiss()
                     onStartMove(b.id)
                 } label: {
-                    Label("移動到其他空地", systemImage: "arrow.up.left.and.arrow.down.right")
+                    Label("移動或對調", systemImage: "arrow.up.left.and.arrow.down.right")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(IsleSecondaryButtonStyle())
@@ -200,7 +200,7 @@ public struct IsleTileInspectorSheet: View {
     }
 
     @ViewBuilder
-    private func emptyTileView(gx: Int, gy: Int) -> some View {
+    private func emptyTileView(_ tile: IsleTile) -> some View {
         let warehouse = store.state.isleWorld.warehouseBuildings
         IsleCard {
             VStack(alignment: .leading, spacing: 6) {
@@ -218,7 +218,7 @@ public struct IsleTileInspectorSheet: View {
             ForEach(warehouse) { item in
                 Button {
                     HapticAlarmEngine.shared.playSuccessPulse()
-                    _ = store.moveBuilding(id: item.id, toX: gx, toY: gy)
+                    _ = store.moveBuilding(id: item.id, toX: tile.x, toY: tile.y)
                     dismiss()
                 } label: {
                     HStack(spacing: 12) {

@@ -141,9 +141,8 @@ final class IsleEvolutionTests: XCTestCase {
     func testIsoTilesRoundTripAndRejectOffIslandTaps() {
         for gx in 0..<5 {
             for gy in 0..<5 {
-                let tile = ChronoIsle25DScene.tile(at: ChronoIsle25DScene.isoPoint(gx: gx, gy: gy))
-                XCTAssertEqual(tile?.x, gx)
-                XCTAssertEqual(tile?.y, gy)
+                let tile = IsleTile(gx, gy)
+                XCTAssertEqual(ChronoIsle25DScene.tile(at: ChronoIsle25DScene.isoPoint(tile)), tile)
             }
         }
         XCTAssertNil(ChronoIsle25DScene.tile(at: CGPoint(x: 2000, y: 0)))
@@ -153,9 +152,19 @@ final class IsleEvolutionTests: XCTestCase {
         let key = IsleBuildingCatalog.allEntries[0].key
         let back = IsleBuildingInstance(buildingKey: key, gridX: 1, gridY: 1)
         let front = IsleBuildingInstance(buildingKey: key, gridX: 3, gridY: 3)
-        let foot = ChronoIsle25DScene.isoPoint(gx: 3, gy: 3)
+        let foot = ChronoIsle25DScene.isoPoint(IsleTile(3, 3))
         let hit = CGPoint(x: foot.x, y: foot.y + 8)
         XCTAssertEqual(ChronoIsle25DScene.building(at: hit, in: [front, back], time: .day), front.id)
         XCTAssertNil(ChronoIsle25DScene.building(at: CGPoint(x: 900, y: 900), in: [front, back], time: .day))
+    }
+
+    /// 首頁滿版後畫面是直的，天空要照比例畫，月亮才不會被拉長。
+    @MainActor
+    func testBackdropFollowsViewAspect() {
+        let tall = IsleSkyPainter.backdrop(for: .night, filling: CGSize(width: 402, height: 874)).size
+        XCTAssertEqual(tall.height / tall.width, 874.0 / 402.0, accuracy: 0.01)
+        let wide = IsleSkyPainter.backdrop(for: .day, filling: CGSize(width: 370, height: 320)).size
+        XCTAssertEqual(wide.height / wide.width, 320.0 / 370.0, accuracy: 0.01)
+        XCTAssertGreaterThan(IsleSkyPainter.backdrop(for: .dusk, filling: .zero).size.height, 0)
     }
 }

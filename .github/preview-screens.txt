@@ -1,5 +1,6 @@
 home_3d
 home_25d
+home_panel
 defense
 catalog
 profile
@@ -7,3 +8,8 @@ yearreview
 breach
 purpose
 postcard
+archipelago_3d
+archipelago_25d
+layout_3d
+layout_25d
+expansion

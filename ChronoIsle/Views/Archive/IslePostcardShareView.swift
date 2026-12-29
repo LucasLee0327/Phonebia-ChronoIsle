@@ -69,10 +69,10 @@ public struct IslePostcardShareView: View {
     @MainActor
     private func develop() async {
         renderedImage = nil
-        let buildings = store.state.isleWorld.placedBuildings
+        let world = store.state.isleWorld
         let chosen = time
         let picture = await Task.detached(priority: .userInitiated) {
-            IsleMiniatureCache.shared.islandSnapshot(buildings: buildings, time: chosen)
+            IsleMiniatureCache.shared.islandSnapshot(buildings: world.placedBuildings, lands: world.lands, time: chosen)
         }.value
         guard !Task.isCancelled else { return }
         island = picture

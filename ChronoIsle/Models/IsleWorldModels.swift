@@ -479,6 +479,8 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
     public var totalRuinsRepaired: Int
     public var totalBuildingsRuined: Int
     public var lastReminderDayKey: String?
+    /// 已開墾的島，依開墾順序；第一座永遠是主島。
+    public var lands: [IsleLand]
 
     public init(
         rendererStyle: IsleRendererStyle = .sky3D,
@@ -489,7 +491,8 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
         totalGiftsUnboxed: Int = 0,
         totalRuinsRepaired: Int = 0,
         totalBuildingsRuined: Int = 0,
-        lastReminderDayKey: String? = nil
+        lastReminderDayKey: String? = nil,
+        lands: [IsleLand] = [.home]
     ) {
         self.rendererStyle = rendererStyle
         self.timeOfDayPreference = timeOfDayPreference
@@ -500,6 +503,7 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
         self.totalRuinsRepaired = max(0, totalRuinsRepaired)
         self.totalBuildingsRuined = max(0, totalBuildingsRuined)
         self.lastReminderDayKey = lastReminderDayKey
+        self.lands = Self.normalized(lands)
     }
 
     public init(from decoder: Decoder) throws {
@@ -513,6 +517,19 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
         self.totalRuinsRepaired = try c.decodeIfPresent(Int.self, forKey: .totalRuinsRepaired) ?? 0
         self.totalBuildingsRuined = try c.decodeIfPresent(Int.self, forKey: .totalBuildingsRuined) ?? 0
         self.lastReminderDayKey = try c.decodeIfPresent(String.self, forKey: .lastReminderDayKey)
+        self.lands = Self.normalized(try c.decodeIfPresent([IsleLand].self, forKey: .lands) ?? [])
+        // 建築若落在還沒開墾的地方（例如手改過的備份），收進倉庫，不讓它變成點不到的幽靈
+        for index in buildings.indices where !buildings[index].isInWarehouse && !isLand(buildings[index].tile) {
+            buildings[index].isInWarehouse = true
+        }
+    }
+
+    /// 主島一定在最前面、一定是方形；去掉重複與超出範圍的島。
+    private static func normalized(_ lands: [IsleLand]) -> [IsleLand] {
+        var seen: Set<IslePlot> = [.home]
+        return [.home] + lands.filter {
+            abs($0.plot.x) <= IsleExpansion.reach && abs($0.plot.y) <= IsleExpansion.reach && seen.insert($0.plot).inserted
+        }
     }
 
     public var placedBuildings: [IsleBuildingInstance] {
@@ -548,13 +565,21 @@ public enum IsleCameraMath {
     public static let minDistance: Float = 6.5
     public static let maxDistance: Float = 17.5
     public static let defaultDistance: Float = 12.6
+    /// 單座島從中心到邊緣的可視半徑，用來換算看全景要退多遠。
+    private static let plotReach: Float = 4.2
 
     public static func clampedElevationDegrees(_ raw: Float) -> Float {
         max(minElevationDegrees, min(maxElevationDegrees, raw))
     }
 
-    public static func clampedDistance(_ raw: Float) -> Float {
-        max(minDistance, min(maxDistance, raw))
+    public static func clampedDistance(_ raw: Float, limit: Float = maxDistance) -> Float {
+        max(minDistance, min(limit, raw))
+    }
+
+    /// 要把半徑 `reach` 內的島全部收進畫面，鏡頭該退多遠。`aspect` 是畫面寬高比，窄畫面要再退。
+    public static func fittingDistance(reach: Float, aspect: Float = 1.1) -> Float {
+        let width = max(0.4, min(1.1, aspect)) / 1.1
+        return defaultDistance * (plotReach + max(0, reach)) / plotReach / width
     }
 
     /// Computes camera world position strictly ABOVE the island looking down at targetY.
@@ -562,11 +587,12 @@ public enum IsleCameraMath {
         azimuthDegrees: Float,
         elevationDegrees: Float,
         distance: Float,
-        targetY: Float = 0.35
+        targetY: Float = 0.35,
+        limit: Float = maxDistance
     ) -> (x: Float, y: Float, z: Float) {
         let elev = clampedElevationDegrees(elevationDegrees) * .pi / 180.0
         let azim = azimuthDegrees * .pi / 180.0
-        let d = clampedDistance(distance)
+        let d = clampedDistance(distance, limit: limit)
         let x = d * cos(elev) * sin(azim)
         let y = targetY + d * sin(elev)
         let z = d * cos(elev) * cos(azim)
