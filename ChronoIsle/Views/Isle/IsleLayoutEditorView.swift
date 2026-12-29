@@ -16,7 +16,7 @@ public struct IsleLayoutEditorView: View {
     /// 只要島上的內容或手上的建築變了，就重新計算視線。
     private struct Situation: Equatable {
         let buildings: [IsleBuildingInstance]
-        let plots: [IslePlot]
+        let lands: [IsleLand]
         let carryingID: UUID?
     }
 
@@ -68,7 +68,7 @@ public struct IsleLayoutEditorView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .task(id: Situation(buildings: world.buildings, plots: world.plots, carryingID: carryingID)) {
+        .task(id: Situation(buildings: world.buildings, lands: world.lands, carryingID: carryingID)) {
             await analyze()
         }
     }

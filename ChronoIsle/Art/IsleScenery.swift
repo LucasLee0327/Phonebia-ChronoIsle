@@ -113,7 +113,7 @@ public enum IsleScenery {
         }
     }
 
-    private static func crystal(_ s: IsleSculptor, _ x: Float, _ y: Float, _ z: Float, _ r: Float, _ h: Float, tilt: Float, yaw: Float) {
+    static func crystal(_ s: IsleSculptor, _ x: Float, _ y: Float, _ z: Float, _ r: Float, _ h: Float, tilt: Float, yaw: Float) {
         let ice = IslePaint(0.35, 0.82, 1.0, glow: 0.65)
         s.at(x, y, z, yaw: yaw, pitch: .pi + tilt) {
             s.cone(r, r * 0.85, h * 0.45, 0, 0, 0, ice.shade(-0.12), seg: 6)
@@ -327,11 +327,10 @@ public enum IsleScenery {
     }
 
     /// 連接兩座島的木拱橋。原點在橋面中央下方、與草地同高；`alongX` 決定方向。
-    public static func bridge(pitch: Float, alongX: Bool, footing: Float, time: ResolvedTimeOfDay) -> IsleModel {
+    public static func bridge(length: Float, alongX: Bool, footing: Float, time: ResolvedTimeOfDay) -> IsleModel {
         let s = IsleSculptor()
         let wood = IslePaint(0.78, 0.58, 0.39), rope = IslePaint(0.95, 0.90, 0.78)
-        // 兩端各踏進草地一點點
-        let half = pitch / 2 - 2.58
+        let half = length / 2
         let steps = max(6, Int((half * 2 / 0.13).rounded()))
         func arch(_ t: Float) -> Float { 0.02 + 0.20 * (1 - t * t) }
         s.at(0, 0, 0, yaw: alongX ? .pi / 2 : 0) {

@@ -3,7 +3,7 @@ import SwiftUI
 /// 島嶼畫面需要的全部資料；3D 與 2.5D 共用，首頁與擺設模式也共用。
 public struct IsleStage {
     public var buildings: [IsleBuildingInstance]
-    public var plots: [IslePlot]
+    public var lands: [IsleLand]
     public var timeOfDay: ResolvedTimeOfDay
     public var focus: IsleFocus
     public var selectedBuildingID: UUID?
@@ -22,7 +22,7 @@ public struct IsleStage {
         hints: [IsleTile: IsleTileHint] = [:]
     ) {
         buildings = world.placedBuildings
-        plots = world.plots
+        lands = world.lands
         self.timeOfDay = timeOfDay
         self.focus = focus
         self.selectedBuildingID = selectedBuildingID

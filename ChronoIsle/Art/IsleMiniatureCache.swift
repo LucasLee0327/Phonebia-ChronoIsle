@@ -34,29 +34,34 @@ public final class IsleMiniatureCache: @unchecked Sendable {
     /// 2.5D 海島底圖的取景範圍。
     public static let islandFrame = IsleMiniatureRenderer.Frame(halfWidth: 232, above: 166, below: 142)
 
-    public func seaIsland(time: ResolvedTimeOfDay) -> UIImage? {
-        let key = "island|\(time.rawValue)" as NSString
+    /// 擴建的島最大 7×7，取景範圍比較寬。
+    public static func islandFrame(_ shape: IsleShape) -> IsleMiniatureRenderer.Frame {
+        shape == .square ? islandFrame : IsleMiniatureRenderer.Frame(halfWidth: 316, above: 182, below: 182)
+    }
+
+    public func seaIsland(_ shape: IsleShape = .square, time: ResolvedTimeOfDay) -> UIImage? {
+        let key = "island|\(shape.rawValue)|\(time.rawValue)" as NSString
         if let hit = backdrops.object(forKey: key) { return hit }
         guard let image = Self.image(
-            IsleScenery.seaIsland(time: time).fixed, time: time,
-            frame: Self.islandFrame, scale: 2, contactShadow: false
+            IsleScenery.seaIsland(shape: shape, time: time).fixed, time: time,
+            frame: Self.islandFrame(shape), scale: 2, contactShadow: false
         ) else { return nil }
         backdrops.setObject(image, forKey: key)
         return image
     }
 
-    public func cachedSeaIsland(time: ResolvedTimeOfDay) -> UIImage? {
-        backdrops.object(forKey: "island|\(time.rawValue)" as NSString)
+    public func cachedSeaIsland(_ shape: IsleShape, time: ResolvedTimeOfDay) -> UIImage? {
+        backdrops.object(forKey: "island|\(shape.rawValue)|\(time.rawValue)" as NSString)
     }
 
     /// 2.5D 木橋的取景範圍。
-    public static let bridgeFrame = IsleMiniatureRenderer.Frame(halfWidth: 70, above: 54, below: 52)
+    public static let bridgeFrame = IsleMiniatureRenderer.Frame(halfWidth: 176, above: 106, below: 106)
 
-    public func seaBridge(alongX: Bool, time: ResolvedTimeOfDay) -> UIImage? {
-        let key = "bridge|\(alongX)|\(time.rawValue)" as NSString
+    public func seaBridge(_ bridge: IsleBridge, time: ResolvedTimeOfDay) -> UIImage? {
+        let key = "bridge|\(bridge.alongX)|\(bridge.length)|\(time.rawValue)" as NSString
         if let hit = backdrops.object(forKey: key) { return hit }
         guard let image = Self.image(
-            IsleScenery.bridge(pitch: IsleGeometry.seaPitch, alongX: alongX, footing: -0.45, time: time).fixed, time: time,
+            IsleScenery.bridge(length: bridge.length, alongX: bridge.alongX, footing: -0.45, time: time).fixed, time: time,
             frame: Self.bridgeFrame, scale: 2, contactShadow: false
         ) else { return nil }
         backdrops.setObject(image, forKey: key)
@@ -64,9 +69,9 @@ public final class IsleMiniatureCache: @unchecked Sendable {
     }
 
     /// 把整個群島合成一張圖（明信片、年度回顧）。請在背景執行緒呼叫。
-    public func islandSnapshot(buildings: [IsleBuildingInstance], plots: [IslePlot] = [.home], time: ResolvedTimeOfDay) -> UIImage? {
-        guard !plots.isEmpty, let base = seaIsland(time: time) else { return nil }
-        let island = Self.islandFrame, frame = IsleMiniatureRenderer.Frame.building
+    public func islandSnapshot(buildings: [IsleBuildingInstance], lands: [IsleLand] = [.home], time: ResolvedTimeOfDay) -> UIImage? {
+        guard !lands.isEmpty else { return nil }
+        let frame = IsleMiniatureRenderer.Frame.building
         let pitch = IsleGeometry.seaPitch
         func screen(_ spot: (x: Float, z: Float)) -> CGPoint {
             CGPoint(
@@ -80,24 +85,24 @@ public final class IsleMiniatureCache: @unchecked Sendable {
                 width: CGFloat(frame.width), height: CGFloat(frame.height)
             )
         }
-        let grounds = plots.map { rect(screen(IsleGeometry.position(of: $0, pitch: pitch)), island) }
+        let grounds = lands.map { rect(screen(IsleGeometry.position(of: $0.plot, pitch: pitch)), Self.islandFrame($0.shape)) }
         let canvas = grounds.dropFirst().reduce(grounds[0]) { $0.union($1) }
         let format = UIGraphicsImageRendererFormat()
         // 群島越大，每點像素越少，成品大小與記憶體維持在差不多的水準
-        format.scale = max(1, min(3, 3 * grounds[0].width * 1.6 / canvas.width))
+        format.scale = max(1, min(3, 2200 / canvas.width))
         format.opaque = false
         let standing = buildings
-            .filter { !$0.isInWarehouse && plots.contains($0.tile.plot) }
+            .filter { item in !item.isInWarehouse && lands.contains { $0.contains(item.tile) } }
             .sorted { a, b in
                 let p = a.tile, q = b.tile
                 return (p.localX + p.localY, p.localX) < (q.localX + q.localY, q.localX)
             }
         return UIGraphicsImageRenderer(size: canvas.size, format: format).image { context in
             context.cgContext.translateBy(x: -canvas.minX, y: -canvas.minY)
-            for ground in grounds { base.draw(in: ground) }
-            for bridge in IsleGeometry.bridges(between: plots) {
-                let foot = screen(IsleGeometry.position(of: bridge, pitch: pitch))
-                seaBridge(alongX: bridge.alongX, time: time)?.draw(in: rect(foot, Self.bridgeFrame))
+            for (land, ground) in zip(lands, grounds) { seaIsland(land.shape, time: time)?.draw(in: ground) }
+            for bridge in IsleGeometry.bridges(between: lands, pitch: pitch) {
+                let foot = screen((bridge.x, bridge.z))
+                seaBridge(bridge, time: time)?.draw(in: rect(foot, Self.bridgeFrame))
             }
             for item in standing {
                 let foot = screen(IsleGeometry.position(of: item.tile, pitch: pitch))
@@ -115,7 +120,7 @@ public final class IsleMiniatureCache: @unchecked Sendable {
     }
 
     private init() {
-        backdrops.countLimit = 32
+        backdrops.countLimit = 48
         masks.countLimit = 160
         stills.countLimit = 220
         // 群島擴建後同時上場的款式變多；同款共用同一份影格

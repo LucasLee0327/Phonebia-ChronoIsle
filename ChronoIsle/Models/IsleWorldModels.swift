@@ -480,7 +480,7 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
     public var totalBuildingsRuined: Int
     public var lastReminderDayKey: String?
     /// 已開墾的島，依開墾順序；第一座永遠是主島。
-    public var plots: [IslePlot]
+    public var lands: [IsleLand]
 
     public init(
         rendererStyle: IsleRendererStyle = .sky3D,
@@ -492,7 +492,7 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
         totalRuinsRepaired: Int = 0,
         totalBuildingsRuined: Int = 0,
         lastReminderDayKey: String? = nil,
-        plots: [IslePlot] = [.home]
+        lands: [IsleLand] = [.home]
     ) {
         self.rendererStyle = rendererStyle
         self.timeOfDayPreference = timeOfDayPreference
@@ -503,7 +503,7 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
         self.totalRuinsRepaired = max(0, totalRuinsRepaired)
         self.totalBuildingsRuined = max(0, totalBuildingsRuined)
         self.lastReminderDayKey = lastReminderDayKey
-        self.plots = Self.normalized(plots)
+        self.lands = Self.normalized(lands)
     }
 
     public init(from decoder: Decoder) throws {
@@ -517,18 +517,18 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
         self.totalRuinsRepaired = try c.decodeIfPresent(Int.self, forKey: .totalRuinsRepaired) ?? 0
         self.totalBuildingsRuined = try c.decodeIfPresent(Int.self, forKey: .totalBuildingsRuined) ?? 0
         self.lastReminderDayKey = try c.decodeIfPresent(String.self, forKey: .lastReminderDayKey)
-        self.plots = Self.normalized(try c.decodeIfPresent([IslePlot].self, forKey: .plots) ?? [])
+        self.lands = Self.normalized(try c.decodeIfPresent([IsleLand].self, forKey: .lands) ?? [])
         // 建築若落在還沒開墾的地方（例如手改過的備份），收進倉庫，不讓它變成點不到的幽靈
-        for index in buildings.indices where !buildings[index].isInWarehouse && !plots.contains(buildings[index].tile.plot) {
+        for index in buildings.indices where !buildings[index].isInWarehouse && !isLand(buildings[index].tile) {
             buildings[index].isInWarehouse = true
         }
     }
 
-    /// 主島一定在最前面，去掉重複與超出範圍的島。
-    private static func normalized(_ plots: [IslePlot]) -> [IslePlot] {
+    /// 主島一定在最前面、一定是方形；去掉重複與超出範圍的島。
+    private static func normalized(_ lands: [IsleLand]) -> [IsleLand] {
         var seen: Set<IslePlot> = [.home]
-        return [.home] + plots.filter {
-            abs($0.x) <= IsleExpansion.reach && abs($0.y) <= IsleExpansion.reach && seen.insert($0).inserted
+        return [.home] + lands.filter {
+            abs($0.plot.x) <= IsleExpansion.reach && abs($0.plot.y) <= IsleExpansion.reach && seen.insert($0.plot).inserted
         }
     }
 

@@ -1408,8 +1408,8 @@ public final class PhonebiaStore {
     }
 
     @discardableResult
-    public func expandIsland(at slot: IslePlot) -> Bool {
-        let ok = IsleExpansion.expand(&state.isleWorld, at: slot)
+    public func expandIsland(at slot: IslePlot, shape: IsleShape) -> Bool {
+        let ok = IsleExpansion.expand(&state.isleWorld, at: slot, shape: shape)
         if ok { save() }
         return ok
     }
@@ -1417,7 +1417,7 @@ public final class PhonebiaStore {
     /// 截圖用：三座島、部分建築還在倉庫。
     public func loadArchipelagoForCIScreenshot(now: Date = Date()) {
         var world = IsleDropEngine.seededShowcaseWorld(now: now)
-        world.plots = [.home, IslePlot(1, 0), IslePlot(0, 1)]
+        world.lands = [.home, IsleLand(IslePlot(1, 0), .heart), IsleLand(IslePlot(0, 1), .crescent), IsleLand(IslePlot(0, -1), .atoll)]
         for (index, def) in IsleBuildingCatalog.allEntries.enumerated() where !world.discoveredKeys.contains(def.key) {
             let tile = index % 5 == 0 ? nil : IsleDropEngine.nextEmptyTile(in: world)
             world.buildings.append(IsleBuildingInstance(
@@ -1425,7 +1425,7 @@ public final class PhonebiaStore {
             ))
             world.discoveredKeys.insert(def.key)
         }
-        world.totalGiftsUnboxed = 64
+        world.totalGiftsUnboxed = 84
         state.isleWorld = world
     }
 

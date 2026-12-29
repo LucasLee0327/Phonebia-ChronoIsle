@@ -10,8 +10,8 @@ final class IsleArchipelagoTests: XCTestCase {
         IsleBuildingInstance(buildingKey: keys[index % keys.count], gridX: tile.x, gridY: tile.y, isInWarehouse: stored)
     }
 
-    private func fullWorld(_ count: Int, plots: [IslePlot] = [.home], seed: Int = 0) -> IsleWorldState {
-        var world = IsleWorldState(plots: plots)
+    private func fullWorld(_ count: Int, lands: [IsleLand] = [.home], seed: Int = 0) -> IsleWorldState {
+        var world = IsleWorldState(lands: lands)
         for i in 0..<count {
             guard let tile = IsleDropEngine.nextEmptyTile(in: world) else { break }
             world.buildings.append(building(i * 17 + seed, tile))
@@ -37,7 +37,7 @@ final class IsleArchipelagoTests: XCTestCase {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let world = try decoder.decode(IsleWorldState.self, from: Data(json.utf8))
-        XCTAssertEqual(world.plots, [.home])
+        XCTAssertEqual(world.lands, [.home])
         XCTAssertEqual(world.buildings.count, 2)
         XCTAssertEqual(world.buildings[0].tile, IsleTile(0, 4))
         XCTAssertFalse(world.buildings[0].isInWarehouse)
@@ -47,63 +47,97 @@ final class IsleArchipelagoTests: XCTestCase {
     }
 
     func testPlotsSurviveRoundTripAndStrayBuildingsGoToWarehouse() throws {
-        var world = fullWorld(30, plots: [.home, IslePlot(-1, 0)])
+        var world = fullWorld(30, lands: [.home, IsleLand(IslePlot(-1, 0), .atoll)])
         world.buildings.append(building(1, IslePlot(1, 1).tile(2, 2)))
         let restored = try JSONDecoder().decode(IsleWorldState.self, from: JSONEncoder().encode(world))
-        XCTAssertEqual(restored.plots, world.plots)
+        XCTAssertEqual(restored.lands, world.lands)
         XCTAssertEqual(restored.buildings.count, 31, "不能弄丟任何建築")
         XCTAssertEqual(restored.buildings.last?.isInWarehouse, true)
         assertValid(restored)
         // 重複、超出範圍或少了主島的資料要修正
-        XCTAssertEqual(IsleWorldState(plots: [IslePlot(1, 0), IslePlot(1, 0), IslePlot(9, 9)]).plots, [.home, IslePlot(1, 0)])
+        let reef = IsleLand(IslePlot(1, 0), .reef)
+        XCTAssertEqual(IsleWorldState(lands: [reef, reef, IsleLand(IslePlot(9, 9), .heart)]).lands, [.home, reef])
+        // 較新版本才有的形狀不能讓整份紀錄讀不出來
+        let future = Data(#"{"lands":[{"plot":{"x":1,"y":0},"shape":"octopus"}]}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(IsleWorldState.self, from: future).plots, [.home, IslePlot(1, 0)])
     }
 
     // MARK: - 座標
 
-    func testTileMathWorksOnNegativePlots() {
-        for plot in [IslePlot.home, IslePlot(1, -1), IslePlot(-1, -1), IslePlot(-1, 1)] {
-            XCTAssertEqual(plot.tiles.count, 25)
-            for tile in plot.tiles {
-                XCTAssertEqual(tile.plot, plot)
-                XCTAssertTrue((0..<5).contains(tile.localX) && (0..<5).contains(tile.localY))
-                for pitch in [IsleGeometry.skyPitch, IsleGeometry.seaPitch] {
-                    let p = IsleGeometry.position(of: tile, pitch: pitch)
-                    XCTAssertEqual(IsleGeometry.tile(atX: p.x, z: p.z, pitch: pitch, plots: [plot]), tile)
-                    if plot != .home { XCTAssertNil(IsleGeometry.tile(atX: p.x, z: p.z, pitch: pitch, plots: [.home])) }
+    func testTileMathWorksForEveryShapeAndNegativePlots() {
+        for shape in IsleShape.allCases {
+            for plot in [IslePlot.home, IslePlot(1, -1), IslePlot(-1, -1), IslePlot(-1, 1)] {
+                let land = IsleLand(plot, shape)
+                for tile in land.tiles {
+                    XCTAssertEqual(tile.plot, plot)
+                    XCTAssertTrue(land.contains(tile))
+                    for pitch in [IsleGeometry.skyPitch, IsleGeometry.seaPitch] {
+                        let p = IsleGeometry.position(of: tile, pitch: pitch)
+                        XCTAssertEqual(IsleGeometry.tile(atX: p.x, z: p.z, pitch: pitch, lands: [land]), tile)
+                    }
+                    XCTAssertEqual(ChronoIsle25DScene.tile(at: ChronoIsle25DScene.isoPoint(tile), lands: [land]), tile)
                 }
-                XCTAssertEqual(ChronoIsle25DScene.tile(at: ChronoIsle25DScene.isoPoint(tile), plots: [plot]), tile)
             }
         }
-        // 兩座島中間的海
-        XCTAssertNil(IsleGeometry.tile(atX: IsleGeometry.seaPitch / 2, z: 0, pitch: IsleGeometry.seaPitch, plots: [.home, IslePlot(1, 0)]))
+        // 環礁中央的潟湖不是地
+        XCTAssertNil(IsleGeometry.tile(atX: 0, z: 0, pitch: 9, lands: [IsleLand(.home, .atoll)]))
     }
 
-    func testBridgesConnectOnlyNeighbors() {
-        let square = [IslePlot.home, IslePlot(1, 0), IslePlot(0, 1), IslePlot(1, 1)]
-        XCTAssertEqual(IsleGeometry.bridges(between: square).count, 4)
-        XCTAssertTrue(IsleGeometry.bridges(between: [.home]).isEmpty)
-        XCTAssertTrue(IsleGeometry.bridges(between: [.home, IslePlot(1, 1)]).isEmpty)
+    func testEveryShapeIsUsable() {
+        XCTAssertEqual(IsleShape.allCases.count, IsleExpansion.maxPlots, "九座島剛好各用一種形狀")
+        XCTAssertEqual(Set(IsleShape.square.cells), Set((0..<25).map { IsleTile($0 % 5, $0 / 5) }), "主島座標不能變")
+        for shape in IsleShape.allCases {
+            XCTAssertGreaterThanOrEqual(shape.capacity, IsleExpansion.buildingsPerPlot + 4, shape.title)
+            XCTAssertTrue(shape.cells.allSatisfy { IsleShape.localRange.contains($0.x) && IsleShape.localRange.contains($0.y) })
+            // 整座島連成一片，不會有孤立的格子
+            var reached: Set<IsleTile> = [], queue = [shape.cells[0]]
+            while let cell = queue.popLast() {
+                guard reached.insert(cell).inserted else { continue }
+                queue += [(1, 0), (-1, 0), (0, 1), (0, -1)].map { IsleTile(cell.x + $0.0, cell.y + $0.1) }.filter { shape.contains($0.x, $0.y) && !reached.contains($0) }
+            }
+            XCTAssertEqual(reached.count, shape.capacity, shape.title)
+            // 橋頭所在的那一排、那一欄都要有地
+            XCTAssertTrue(shape.cells.contains { $0.y == IsleGeometry.laneY } && shape.cells.contains { $0.x == IsleGeometry.laneX }, shape.title)
+        }
+    }
+
+    func testBridgesConnectNeighborsWithPositiveSpan() {
+        XCTAssertTrue(IsleGeometry.bridges(between: [.home], pitch: 9).isEmpty)
+        XCTAssertTrue(IsleGeometry.bridges(between: [.home, IsleLand(IslePlot(1, 1), .reef)], pitch: 9).isEmpty)
+        for a in IsleShape.allCases {
+            for b in IsleShape.allCases {
+                let lands = [IsleLand(.home, a), IsleLand(IslePlot(1, 0), b), IsleLand(IslePlot(0, 1), b)]
+                for pitch in [IsleGeometry.skyPitch, IsleGeometry.seaPitch] {
+                    let bridges = IsleGeometry.bridges(between: lands, pitch: pitch)
+                    XCTAssertEqual(bridges.count, 2)
+                    XCTAssertTrue(bridges.allSatisfy { $0.length > 0.8 && $0.length <= Self.longestBridge }, "\(a) → \(b)")
+                }
+            }
+        }
     }
 
     // MARK: - 擴建
 
     func testExpansionUnlocksBeforeIslandFillsAndCapsAtNine() {
         var world = fullWorld(19)
-        XCTAssertFalse(IsleExpansion.canExpand(world))
-        XCTAssertFalse(IsleExpansion.expand(&world, at: IslePlot(1, 0)))
+        let right = IslePlot(1, 0)
+        XCTAssertFalse(IsleExpansion.expand(&world, at: right, shape: .heart))
         world = fullWorld(20)
         XCTAssertTrue(IsleExpansion.canExpand(world))
         XCTAssertNotNil(IsleDropEngine.nextEmptyTile(in: world), "島滿之前就該能擴建")
-        XCTAssertFalse(IsleExpansion.expand(&world, at: IslePlot(1, 1)), "只能接在隔壁")
-        XCTAssertFalse(IsleExpansion.expand(&world, at: .home))
-        XCTAssertTrue(IsleExpansion.expand(&world, at: IslePlot(1, 0)))
-        XCTAssertEqual(world.capacity, 50)
+        XCTAssertFalse(IsleExpansion.expand(&world, at: IslePlot(1, 1), shape: .heart), "只能接在隔壁")
+        XCTAssertFalse(IsleExpansion.expand(&world, at: .home, shape: .heart))
+        XCTAssertFalse(IsleExpansion.expand(&world, at: right, shape: .square), "形狀不能重複")
+        XCTAssertTrue(IsleExpansion.expand(&world, at: right, shape: .heart))
+        XCTAssertEqual(world.capacity, 25 + IsleShape.heart.capacity)
         XCTAssertFalse(IsleExpansion.canExpand(world), "下一座要再收集 20 棟")
 
         world.totalGiftsUnboxed = 1000
-        while let slot = IsleExpansion.openSlots(in: world).first { XCTAssertTrue(IsleExpansion.expand(&world, at: slot)) }
-        XCTAssertEqual(world.plots.count, IsleExpansion.maxPlots)
+        while let slot = IsleExpansion.openSlots(in: world).first, let shape = IsleExpansion.openShapes(in: world).first {
+            XCTAssertTrue(IsleExpansion.expand(&world, at: slot, shape: shape))
+        }
         XCTAssertEqual(Set(world.plots).count, IsleExpansion.maxPlots)
+        XCTAssertEqual(Set(world.lands.map(\.shape)).count, IsleExpansion.maxPlots)
         XCTAssertFalse(IsleExpansion.canExpand(world))
     }
 
@@ -120,15 +154,16 @@ final class IsleArchipelagoTests: XCTestCase {
 
     func testNewGiftsLandOnNewestIslandThenOverflowToWarehouse() {
         var world = fullWorld(20)
-        world.plots.append(IslePlot(0, -1))
+        world.lands.append(IsleLand(IslePlot(0, -1), .terrace))
         XCTAssertEqual(IsleDropEngine.nextEmptyTile(in: world)?.plot, IslePlot(0, -1))
-        for i in 0..<31 {
+        let room = world.capacity - 20
+        for i in 0...room {
             IsleDropEngine.spawnGiftBox(
                 into: &world, title: "\(i)", focusMinutes: 25, streakDays: 0,
                 studyRedirectCount: 0, totalCompletedSessions: 0, todaySessionCount: 0
             )
         }
-        XCTAssertEqual(world.placedBuildings.count, 50)
+        XCTAssertEqual(world.placedBuildings.count, world.capacity)
         XCTAssertEqual(world.warehouseBuildings.count, 1)
         assertValid(world)
     }
@@ -189,14 +224,15 @@ final class IsleArchipelagoTests: XCTestCase {
     }
 
     func testHintsWarnOnlyWhereSomethingGetsHidden() {
+        let reef = IsleLand(IslePlot(1, 0), .reef)
         let tower = IsleBuildingInstance(buildingKey: "five_story_pagoda", gridX: 0, gridY: 0, isInWarehouse: true)
         let globe = IsleBuildingInstance(buildingKey: "snow_globe", gridX: 2, gridY: 2)
-        let world = IsleWorldState(buildings: [tower, globe], plots: [.home, IslePlot(1, 0)])
+        let world = IsleWorldState(buildings: [tower, globe], lands: [.home, reef])
         let hints = IsleSightline.hints(for: tower, in: world)
-        XCTAssertEqual(hints.count, 49, "已有建築的格子不給提示")
+        XCTAssertEqual(hints.count, world.capacity - 1, "已有建築的格子不給提示")
         XCTAssertEqual(hints[IsleTile(3, 3)], .crowded)
         XCTAssertEqual(hints[IsleTile(1, 1)], .clear)
-        XCTAssertTrue(IslePlot(1, 0).tiles.allSatisfy { hints[$0] == .clear }, "隔著海不會互相擋")
+        XCTAssertTrue(reef.tiles.allSatisfy { hints[$0] == .clear }, "隔著海不會互相擋")
     }
 
     func testTidyMakesFullIslandReadableAndKeepsEverything() {
@@ -215,7 +251,7 @@ final class IsleArchipelagoTests: XCTestCase {
 
     func testTidyAllBalancesIslandsAndLeavesWarehouseAlone() {
         var world = fullWorld(25)
-        world.plots += [IslePlot(1, 0), IslePlot(0, 1)]
+        world.lands += [IsleLand(IslePlot(1, 0), .reef), IsleLand(IslePlot(0, 1), .clover)]
         world.buildings.append(building(5, IsleTile(0, 0), stored: true))
         IsleDropEngine.tidyAll(in: &world)
         let counts = world.plots.map { world.buildings(on: $0).count }
@@ -223,6 +259,12 @@ final class IsleArchipelagoTests: XCTestCase {
         XCTAssertLessThanOrEqual(counts.max()! - counts.min()!, 1)
         XCTAssertEqual(world.warehouseBuildings.count, 1)
         assertValid(world)
+        // 全部塞滿也不能超過任何一座島的容量
+        var packed = fullWorld(200, lands: world.lands)
+        XCTAssertEqual(packed.placedBuildings.count, packed.capacity)
+        packed.buildings.removeLast(3)
+        IsleDropEngine.tidyAll(in: &packed)
+        assertValid(packed)
         var empty = IsleWorldState()
         IsleDropEngine.tidyAll(in: &empty)
         XCTAssertTrue(empty.buildings.isEmpty)
@@ -241,9 +283,9 @@ final class IsleArchipelagoTests: XCTestCase {
     }
 
     func testSnapshotCoversWholeArchipelagoWithoutHugeImage() throws {
-        let world = fullWorld(6, plots: [.home, IslePlot(1, 0), IslePlot(0, 1)])
+        let world = fullWorld(6, lands: [.home, IsleLand(IslePlot(1, 0), .heart), IsleLand(IslePlot(0, 1), .reef)])
         let one = try XCTUnwrap(IsleMiniatureCache.shared.islandSnapshot(buildings: [], time: .day))
-        let all = try XCTUnwrap(IsleMiniatureCache.shared.islandSnapshot(buildings: world.buildings, plots: world.plots, time: .day))
+        let all = try XCTUnwrap(IsleMiniatureCache.shared.islandSnapshot(buildings: world.buildings, lands: world.lands, time: .day))
         XCTAssertGreaterThan(all.size.width, one.size.width * 1.8)
         XCTAssertLessThan(all.size.width * all.scale, 2600)
     }
@@ -258,13 +300,44 @@ final class IsleArchipelagoTests: XCTestCase {
         try encoder.encode(state).write(to: url)
 
         let store = PhonebiaStore(fileURL: url)
-        XCTAssertTrue(store.expandIsland(at: IslePlot(-1, 0)))
+        XCTAssertTrue(store.expandIsland(at: IslePlot(-1, 0), shape: .crescent))
         let id = store.state.isleWorld.buildings[0].id
-        XCTAssertEqual(store.placeBuilding(id: id, at: IsleTile(-3, 2)), .placed)
+        XCTAssertEqual(store.placeBuilding(id: id, at: IsleTile(-7, 2)), .placed)
 
         let reopened = PhonebiaStore(fileURL: url).state.isleWorld
-        XCTAssertEqual(reopened.plots, [.home, IslePlot(-1, 0)])
-        XCTAssertEqual(reopened.building(at: IsleTile(-3, 2))?.id, id)
-        XCTAssertEqual(reopened.placeName(IsleTile(-3, 2)), "2 號島第 3 排第 3 格")
+        XCTAssertEqual(reopened.lands, [.home, IsleLand(IslePlot(-1, 0), .crescent)])
+        XCTAssertEqual(reopened.building(at: IsleTile(-7, 2))?.id, id)
+        XCTAssertEqual(reopened.placeName(IsleTile(-7, 2)), "月牙島第 4 排第 2 格")
+    }
+
+    /// 最長的橋：從迴力鏢島內側接到愛心島凹處。
+    private static let longestBridge: Float = 9.3
+
+    func testLongestBridgeFitsItsFrame() throws {
+        for alongX in [true, false] {
+            let bitmap = IsleMiniatureRenderer.render(
+                IsleScenery.bridge(length: Self.longestBridge, alongX: alongX, footing: 1.1, time: .day).fixed,
+                time: .day, frame: IsleMiniatureCache.bridgeFrame, scale: 0.5, contactShadow: false
+            )
+            let bounds = try XCTUnwrap(IsleMiniatureRenderer.Bitmap.contentBounds(of: [bitmap]))
+            XCTAssertTrue(bounds.x > 0 && bounds.y > 0)
+            XCTAssertTrue(bounds.x + bounds.width < bitmap.width && bounds.y + bounds.height < bitmap.height)
+        }
+    }
+
+    func testTerrainCoversEveryTileAndFitsItsFrame() throws {
+        for shape in IsleShape.allCases where shape != .square {
+            let coast = IsleCoast(shape)
+            for cell in shape.cells { XCTAssertLessThan(coast.distance(Float(cell.x - 2), Float(cell.y - 2)), 0) }
+            XCTAssertFalse(coast.contour(at: 0.9).isEmpty)
+            let frame = IsleMiniatureCache.islandFrame(shape)
+            let bitmap = IsleMiniatureRenderer.render(
+                IsleScenery.seaIsland(shape: shape, time: .day).fixed, time: .day, frame: frame, scale: 0.5, contactShadow: false
+            )
+            let bounds = try XCTUnwrap(IsleMiniatureRenderer.Bitmap.contentBounds(of: [bitmap]))
+            XCTAssertTrue(bounds.x > 0 && bounds.y > 0, "\(shape) 被裁到")
+            XCTAssertTrue(bounds.x + bounds.width < bitmap.width && bounds.y + bounds.height < bitmap.height, "\(shape) 被裁到")
+            XCTAssertGreaterThan(IsleScenery.skyIsland(shape: shape, time: .night).fixed.count, 500)
+        }
     }
 }

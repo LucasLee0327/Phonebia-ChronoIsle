@@ -86,7 +86,7 @@ public final class ChronoIsle25DScene: SKScene {
     private let skyLayer = SKNode()
     private var tileShapes: [IsleTile: SKShapeNode] = [:]
     private var stage: IsleStage?
-    private var plots: [IslePlot] = []
+    private var lands: [IsleLand] = []
     private var shownFocus: IsleFocus?
     private var placedNodes: [UUID: (look: String, tile: IsleTile, node: SKNode)] = [:]
     private var lastTime: ResolvedTimeOfDay?
@@ -120,9 +120,9 @@ public final class ChronoIsle25DScene: SKScene {
     }
 
     /// 場景座標換回地塊；落在島外回傳 nil。
-    static func tile(at point: CGPoint, plots: [IslePlot] = [.home]) -> IsleTile? {
+    static func tile(at point: CGPoint, lands: [IsleLand] = [.home]) -> IsleTile? {
         let a = Float(point.x / (tileW / 2)), b = Float(-point.y / (tileH / 2))
-        return IsleGeometry.tile(atX: (a + b) / 2, z: (b - a) / 2, pitch: IsleGeometry.seaPitch, plots: plots)
+        return IsleGeometry.tile(atX: (a + b) / 2, z: (b - a) / 2, pitch: IsleGeometry.seaPitch, lands: lands)
     }
 
     /// 前排優先，而且要真的點在建築的像素上，後排露出來的部分才點得到。
@@ -144,9 +144,9 @@ public final class ChronoIsle25DScene: SKScene {
 
     public func configure(_ stage: IsleStage) {
         self.stage = stage
-        if lastTime != stage.timeOfDay || plots != stage.plots {
+        if lastTime != stage.timeOfDay || lands != stage.lands {
             lastTime = stage.timeOfDay
-            plots = stage.plots
+            lands = stage.lands
             rebuildBase(timeOfDay: stage.timeOfDay)
             // 島變多了，全景的範圍也要跟著變
             if stage.focus == .all { shownFocus = nil }
@@ -166,13 +166,9 @@ public final class ChronoIsle25DScene: SKScene {
 
     // MARK: - Camera
 
-    private var frameHalf: CGSize {
-        CGSize(width: CGFloat(IsleMiniatureCache.islandFrame.halfWidth), height: 150)
-    }
-
     /// 所有島中心點圍出的範圍。
     private var plotBounds: CGRect {
-        let points = plots.map { Self.isoPoint($0) }
+        let points = lands.map { Self.isoPoint($0.plot) }
         guard let first = points.first else { return .zero }
         return points.dropFirst().reduce(CGRect(origin: first, size: .zero)) {
             $0.union(CGRect(origin: $1, size: .zero))
@@ -183,12 +179,12 @@ public final class ChronoIsle25DScene: SKScene {
 
     /// 剛好看得到整個群島的縮放倍率；單座島維持原本的取景。
     private var overviewScale: CGFloat {
-        guard plots.count > 1 else { return 1.18 }
-        let bounds = plotBounds
+        guard lands.count > 1 else { return 1.18 }
+        let bounds = plotBounds.insetBy(dx: -300, dy: -175)
         return max(
             1.18,
-            (bounds.width + frameHalf.width * 2) / max(1, size.width),
-            (bounds.height + frameHalf.height * 2) / max(1, size.height)
+            bounds.width / max(1, size.width),
+            bounds.height / max(1, size.height)
         )
     }
 
@@ -203,7 +199,8 @@ public final class ChronoIsle25DScene: SKScene {
         switch stage.focus {
         case .plot(let plot):
             center = Self.isoPoint(plot)
-            scale = 1.18
+            // 擴建的島比主島大一圈
+            scale = plot == .home ? 1.18 : 1.4
         case .all:
             center = CGPoint(x: plotBounds.midX, y: plotBounds.midY)
             scale = overviewScale
@@ -292,10 +289,10 @@ public final class ChronoIsle25DScene: SKScene {
         }
         addSea(timeOfDay)
         addIslands(timeOfDay)
-        for bridge in IsleGeometry.bridges(between: plots) { addBridge(bridge, timeOfDay) }
+        for bridge in IsleGeometry.bridges(between: lands, pitch: IsleGeometry.seaPitch) { addBridge(bridge, timeOfDay) }
         addSkyLife(timeOfDay)
 
-        for tile in plots.flatMap(\.tiles) {
+        for tile in lands.flatMap(\.tiles) {
             let shape = makeIsoDiamond(width: Self.tileW - 3, height: Self.tileH - 1.5)
             shape.position = Self.isoPoint(tile)
             shape.zPosition = -20
@@ -303,26 +300,37 @@ public final class ChronoIsle25DScene: SKScene {
             islandLayer.addChild(shape)
             tileShapes[tile] = shape
         }
-        for plot in plots { addIslanders(at: Self.isoPoint(plot)) }
+        addIslanders()
     }
 
-    /// 這個點是不是落在某座島（含沙灘）上。
-    private func isOverIsland(_ point: CGPoint, margin: CGFloat = 1) -> Bool {
-        plots.contains {
-            let center = Self.isoPoint($0)
-            return abs(point.x - center.x) / (205 * margin) + abs(point.y - center.y) / (105 * margin) < 1
+    /// 這個點是不是落在某座島（含沙灘）上；`margin` 是離地塊多遠還算。
+    private func isOverIsland(_ point: CGPoint, margin: Float = 0.8) -> Bool {
+        let a = Float(point.x / (Self.tileW / 2)), b = Float(-point.y / (Self.tileH / 2))
+        let x = (a + b) / 2, z = (b - a) / 2
+        return lands.contains { land in
+            let center = IsleGeometry.position(of: land.plot, pitch: IsleGeometry.seaPitch)
+            return IsleCoast(land.shape).distance(x - center.x, z - center.z) < margin
         }
+    }
+
+    /// 海岸線外 `distance` 的等高線，給拍岸浪花用。
+    private static func coastPath(_ shape: IsleShape, distance: Float) -> CGPath {
+        let path = CGMutablePath()
+        for (from, to) in IsleCoast(shape).contour(at: distance) {
+            path.move(to: project(x: from.x, z: from.z))
+            path.addLine(to: project(x: to.x, z: to.z))
+        }
+        return path
     }
 
     private func addBridge(_ bridge: IsleBridge, _ time: ResolvedTimeOfDay) {
         let frame = IsleMiniatureCache.bridgeFrame
-        let spot = IsleGeometry.position(of: bridge, pitch: IsleGeometry.seaPitch)
         let sprite = SKSpriteNode()
         sprite.size = CGSize(width: CGFloat(frame.width), height: CGFloat(frame.height))
         sprite.anchorPoint = CGPoint(x: 0.5, y: CGFloat(frame.below / frame.height))
-        sprite.position = Self.project(x: spot.x, z: spot.z)
+        sprite.position = Self.project(x: bridge.x, z: bridge.z)
         sprite.zPosition = -60
-        guard let image = IsleMiniatureCache.shared.seaBridge(alongX: bridge.alongX, time: time) else { return }
+        guard let image = IsleMiniatureCache.shared.seaBridge(bridge, time: time) else { return }
         sprite.texture = SKTexture(image: image)
         islandLayer.addChild(sprite)
     }
@@ -330,7 +338,7 @@ public final class ChronoIsle25DScene: SKScene {
     private func addSea(_ time: ResolvedTimeOfDay) {
         let dot = SKTexture(image: Isle3DBuildingFactory.softDotImage)
         // 中央較亮、外圍較深，海才有深淺
-        for plot in plots {
+        for land in lands {
             let shoal = SKSpriteNode(texture: dot, size: CGSize(width: 760, height: 470))
             shoal.color = time == .night ? UIColor(red: 0.16, green: 0.36, blue: 0.56, alpha: 1)
                 : time == .day ? UIColor(red: 0.30, green: 0.80, blue: 0.88, alpha: 1)
@@ -339,14 +347,14 @@ public final class ChronoIsle25DScene: SKScene {
             shoal.colorBlendFactor = 1
             shoal.alpha = time == .day || time == .night ? 0.75 : 0.55
             shoal.zPosition = -5
-            shoal.position = Self.isoPoint(plot)
+            shoal.position = Self.isoPoint(land.plot)
             seaLayer.addChild(shoal)
         }
 
         // 粼粼波光
         let glint = time == .night ? UIColor(red: 0.62, green: 0.80, blue: 1, alpha: 1) : UIColor(white: 1, alpha: 1)
         let bounds = plotBounds.insetBy(dx: -320, dy: -260)
-        for i in 0..<min(120, 34 * plots.count) {
+        for i in 0..<min(120, 34 * lands.count) {
             let x = bounds.minX + CGFloat(IsleScenery.noise(i, 11)) * bounds.width
             let y = bounds.minY + CGFloat(IsleScenery.noise(i, 12)) * bounds.height
             // 島的範圍內不畫，反正看不到
@@ -376,22 +384,24 @@ public final class ChronoIsle25DScene: SKScene {
         }
 
         // 一圈圈拍上岸的浪花
-        for (i, plot) in plots.flatMap({ [(0, $0), (1, $0)] }) {
-            let shore = Self.isoPoint(plot)
-            let foam = SKShapeNode(path: shorePath(half: 3.42))
+        for (i, land) in lands.flatMap({ [(0, $0), (1, $0)] }) {
+            let shore = Self.isoPoint(land.plot)
+            let isHome = land.shape == .square
+            let wide: CGFloat = isHome ? 1.12 : 1.05
+            let foam = SKShapeNode(path: isHome ? shorePath(half: 3.42) : Self.coastPath(land.shape, distance: 0.9))
             foam.fillColor = .clear
             foam.strokeColor = UIColor.white.withAlphaComponent(time == .night ? 0.35 : 0.7)
             foam.lineWidth = 1.6
             foam.position = CGPoint(x: shore.x, y: shore.y - 18)
             foam.zPosition = 2
             foam.alpha = 0
-            foam.setScale(1.12)
+            foam.setScale(wide)
             foam.run(.sequence([
                 .wait(forDuration: Double(i) * 2.2),
                 .repeatForever(.sequence([
                     .group([.scale(to: 1.0, duration: 3.2), .fadeAlpha(to: 0.9, duration: 2.2)]),
                     .fadeOut(withDuration: 0.9),
-                    .scale(to: 1.12, duration: 0.3),
+                    .scale(to: wide, duration: 0.3),
                 ])),
             ]))
             seaLayer.addChild(foam)
@@ -401,10 +411,10 @@ public final class ChronoIsle25DScene: SKScene {
             (CGPoint(x: 150, y: -112), "#F87171", 0.95, 14), (CGPoint(x: -176, y: 116), "#FDE68A", 0.7, -12), (CGPoint(x: 196, y: 128), "#A5B4FC", 0.6, 10),
         ]
         // 擴建後，原本的航道可能變成陸地；只留在海上的船
-        let boats = plots.flatMap { plot -> [(CGPoint, String, CGFloat, CGFloat)] in
-            let center = Self.isoPoint(plot)
+        let boats = lands.flatMap { land -> [(CGPoint, String, CGFloat, CGFloat)] in
+            let center = Self.isoPoint(land.plot)
             return fleet.map { (CGPoint(x: center.x + $0.0.x, y: center.y + $0.0.y), $0.1, $0.2, $0.3) }
-        }.filter { plots.count == 1 || !isOverIsland($0.0, margin: 1.25) }.prefix(5)
+        }.filter { lands.count == 1 || !isOverIsland($0.0, margin: 1.1) }.prefix(5)
         let frame = IsleMiniatureRenderer.Frame.building
         for (index, spec) in boats.enumerated() {
             guard let image = IsleMiniatureCache.shared.sailboat(sail: spec.1, time: time) else { continue }
@@ -428,57 +438,67 @@ public final class ChronoIsle25DScene: SKScene {
     }
 
     private func addIslands(_ time: ResolvedTimeOfDay) {
-        let frame = IsleMiniatureCache.islandFrame
-        let islands = plots.map { plot -> SKSpriteNode in
+        for land in lands {
+            let frame = IsleMiniatureCache.islandFrame(land.shape)
             let island = SKSpriteNode()
             island.size = CGSize(width: CGFloat(frame.width), height: CGFloat(frame.height))
             island.anchorPoint = CGPoint(x: 0.5, y: CGFloat(frame.below / frame.height))
-            island.position = Self.isoPoint(plot)
+            island.position = Self.isoPoint(land.plot)
             island.zPosition = -100
             islandLayer.addChild(island)
-            return island
-        }
-        if let ready = IsleMiniatureCache.shared.cachedSeaIsland(time: time) {
-            let texture = SKTexture(image: ready)
-            for island in islands { island.texture = texture }
-            return
-        }
-        // 第一次要算零點幾秒，先放簡單底色，算好再淡入，不卡住畫面。所有島共用同一張圖，只算一次
-        let placeholder = SKNode()
-        placeholder.zPosition = -300
-        let dim: CGFloat = time == .night ? 0.42 : time == .day ? 1 : 0.8
-        for plot in plots {
-            let center = Self.isoPoint(plot)
-            let sand = SKShapeNode(path: shorePath(half: 3.3))
-            sand.fillColor = UIColor(red: 0.91 * dim, green: 0.82 * dim, blue: 0.70 * dim, alpha: 1)
-            sand.strokeColor = .clear
-            sand.position = CGPoint(x: center.x, y: center.y - 16)
-            let lawn = makeIsoDiamond(width: Self.tileW * 5.4, height: Self.tileH * 5.4)
-            lawn.fillColor = UIColor(red: 0.42 * dim, green: 0.70 * dim, blue: 0.48 * dim, alpha: 1)
-            lawn.strokeColor = .clear
-            lawn.position = center
-            lawn.zPosition = 1
-            placeholder.addChild(sand)
-            placeholder.addChild(lawn)
-        }
-        islandLayer.addChild(placeholder)
-        for island in islands { island.alpha = 0 }
-        Task { @MainActor [weak placeholder] in
-            let image = await Task.detached(priority: .userInitiated) {
-                IsleMiniatureCache.shared.seaIsland(time: time)
-            }.value
-            guard let image else { return }
-            Self.reveal(islands, image: image, over: placeholder)
+            if let ready = IsleMiniatureCache.shared.cachedSeaIsland(land.shape, time: time) {
+                island.texture = SKTexture(image: ready)
+                continue
+            }
+            // 第一次要算零點幾秒，先放簡單底色，算好再淡入，不卡住畫面
+            let placeholder = makePlaceholder(land, time)
+            islandLayer.addChild(placeholder)
+            island.alpha = 0
+            let shape = land.shape
+            Task { @MainActor [weak island, weak placeholder] in
+                let image = await Task.detached(priority: .userInitiated) {
+                    IsleMiniatureCache.shared.seaIsland(shape, time: time)
+                }.value
+                guard let island, let image else { return }
+                Self.reveal(island, image: image, over: placeholder)
+            }
         }
     }
 
-    /// 從一般函式啟動動畫，避免在 Task 裡選到 async 版本的 `run`。
-    private static func reveal(_ islands: [SKSpriteNode], image: UIImage, over placeholder: SKNode?) {
-        let texture = SKTexture(image: image)
-        for island in islands {
-            island.texture = texture
-            island.run(.fadeIn(withDuration: 0.25))
+    private func makePlaceholder(_ land: IsleLand, _ time: ResolvedTimeOfDay) -> SKNode {
+        let dim: CGFloat = time == .night ? 0.42 : time == .day ? 1 : 0.8
+        let path = CGMutablePath()
+        for cell in land.shape.cells {
+            let center = Self.project(x: Float(cell.x - 2), z: Float(cell.y - 2))
+            path.addLines(between: [
+                CGPoint(x: center.x, y: center.y + Self.tileH / 2), CGPoint(x: center.x + Self.tileW / 2, y: center.y),
+                CGPoint(x: center.x, y: center.y - Self.tileH / 2), CGPoint(x: center.x - Self.tileW / 2, y: center.y),
+            ])
+            path.closeSubpath()
         }
+        let node = SKNode()
+        node.position = Self.isoPoint(land.plot)
+        node.zPosition = -300
+        let sand = SKShapeNode(path: path)
+        let sandColor = UIColor(red: 0.91 * dim, green: 0.82 * dim, blue: 0.70 * dim, alpha: 1)
+        sand.fillColor = sandColor
+        sand.strokeColor = sandColor
+        sand.lineWidth = 40
+        sand.lineJoin = .round
+        sand.position = CGPoint(x: 0, y: -16)
+        let lawn = SKShapeNode(path: path)
+        lawn.fillColor = UIColor(red: 0.42 * dim, green: 0.70 * dim, blue: 0.48 * dim, alpha: 1)
+        lawn.strokeColor = .clear
+        lawn.zPosition = 1
+        node.addChild(sand)
+        node.addChild(lawn)
+        return node
+    }
+
+    /// 從一般函式啟動動畫，避免在 Task 裡選到 async 版本的 `run`。
+    private static func reveal(_ island: SKSpriteNode, image: UIImage, over placeholder: SKNode?) {
+        island.texture = SKTexture(image: image)
+        island.run(.fadeIn(withDuration: 0.25))
         placeholder?.run(.sequence([.wait(forDuration: 0.3), .removeFromParent()]))
     }
 
@@ -538,11 +558,11 @@ public final class ChronoIsle25DScene: SKScene {
         }
     }
 
-    /// 島民沿著草地外緣散步；後方兩邊走在建築後面，前方兩邊走在前面，不會穿牆。
-    private func addIslanders(at center: CGPoint) {
+    /// 島民沿著主島草地外緣散步；後方兩邊走在建築後面，前方兩邊走在前面，不會穿牆。
+    private func addIslanders() {
         let r: CGFloat = 2.62
-        let back = CGPoint(x: center.x, y: center.y + r * Self.tileH), right = CGPoint(x: center.x + r * Self.tileW, y: center.y)
-        let front = CGPoint(x: center.x, y: center.y - r * Self.tileH), left = CGPoint(x: center.x - r * Self.tileW, y: center.y)
+        let back = CGPoint(x: 0, y: r * Self.tileH), right = CGPoint(x: r * Self.tileW, y: 0)
+        let front = CGPoint(x: 0, y: -r * Self.tileH), left = CGPoint(x: -r * Self.tileW, y: 0)
         let route = [(back, CGFloat(-10)), (right, CGFloat(1500)), (front, CGFloat(1500)), (left, CGFloat(-10))]
         let outfits: [UIColor] = [
             UIColor(red: 0.98, green: 0.75, blue: 0.25, alpha: 1),
@@ -622,7 +642,7 @@ public final class ChronoIsle25DScene: SKScene {
             onSelectBuilding?(id)
             return
         }
-        guard let tile = Self.tile(at: point, plots: stage.plots) else { return }
+        guard let tile = Self.tile(at: point, lands: stage.lands) else { return }
         if stage.carryingID == nil, let standing = stage.buildings.first(where: { $0.tile == tile }) {
             onSelectBuilding?(standing.id)
         } else {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 全群島共用的地塊座標。主島是 (0...4, 0...4)，往外擴建的島接著往下數，可以是負數。
+/// 全群島共用的地塊座標。主島是 (0...4, 0...4)，每往外一座島加減 7，可以是負數。
 /// 舊紀錄只有主島座標，因此不需要轉換。
 public struct IsleTile: Hashable, Codable, Sendable {
     public var x: Int
@@ -11,18 +11,18 @@ public struct IsleTile: Hashable, Codable, Sendable {
         self.y = y
     }
 
-    /// 這格屬於哪一座島。
-    public var plot: IslePlot { IslePlot(Self.floorDivide(x), Self.floorDivide(y)) }
-    /// 在自己那座島上的第幾格（0...4）。
-    public var localX: Int { x - plot.x * IsleBuildingCatalog.gridSize }
-    public var localY: Int { y - plot.y * IsleBuildingCatalog.gridSize }
+    /// 這格屬於哪一座島。每座島佔 7×7 的範圍，主島用正中間的 5×5。
+    public var plot: IslePlot { IslePlot(Self.block(x), Self.block(y)) }
+    /// 在自己那座島上的位置（-1...5，正中央是 2）。
+    public var localX: Int { x - plot.x * IsleShape.span }
+    public var localY: Int { y - plot.y * IsleShape.span }
 
-    private static func floorDivide(_ value: Int) -> Int {
-        Int((Double(value) / Double(IsleBuildingCatalog.gridSize)).rounded(.down))
+    private static func block(_ value: Int) -> Int {
+        Int((Double(value - IsleShape.localRange.lowerBound) / Double(IsleShape.span)).rounded(.down))
     }
 }
 
-/// 一座 5×5 的方形島，以「島」為單位的座標；主島是 (0, 0)。
+/// 島的位置，以「島」為單位；主島是 (0, 0)。
 public struct IslePlot: Hashable, Codable, Sendable, Identifiable {
     public var x: Int
     public var y: Int
@@ -39,13 +39,28 @@ public struct IslePlot: Hashable, Codable, Sendable, Identifiable {
         [IslePlot(x + 1, y), IslePlot(x, y + 1), IslePlot(x - 1, y), IslePlot(x, y - 1)]
     }
 
-    public var tiles: [IsleTile] {
-        let size = IsleBuildingCatalog.gridSize
-        return (0..<size).flatMap { ly in (0..<size).map { lx in tile(lx, ly) } }
+    public func tile(_ localX: Int, _ localY: Int) -> IsleTile {
+        IsleTile(x * IsleShape.span + localX, y * IsleShape.span + localY)
+    }
+}
+
+/// 一座已開墾的島：在哪裡、長什麼形狀。
+public struct IsleLand: Hashable, Codable, Sendable, Identifiable {
+    public var plot: IslePlot
+    public var shape: IsleShape
+    public var id: String { plot.id }
+
+    public init(_ plot: IslePlot, _ shape: IsleShape) {
+        self.plot = plot
+        self.shape = shape
     }
 
-    public func tile(_ localX: Int, _ localY: Int) -> IsleTile {
-        IsleTile(x * IsleBuildingCatalog.gridSize + localX, y * IsleBuildingCatalog.gridSize + localY)
+    public static let home = IsleLand(.home, .square)
+
+    public var tiles: [IsleTile] { shape.cells.map { plot.tile($0.x, $0.y) } }
+
+    public func contains(_ tile: IsleTile) -> Bool {
+        tile.plot == plot && shape.contains(tile.localX, tile.localY)
     }
 }
 
@@ -55,19 +70,23 @@ public enum IsleFocus: Hashable, Sendable {
     case all
 }
 
-/// 連接兩座相鄰島嶼的橋；`from` 是座標較小的那一座。
+/// 連接兩座相鄰島嶼的橋；長度依兩邊的海岸線而定。
 public struct IsleBridge: Hashable, Sendable {
-    public let from: IslePlot
     public let alongX: Bool
+    /// 橋中心的世界座標。
+    public let x: Float
+    public let z: Float
+    public let length: Float
 }
 
 /// 島與島之間的距離與世界座標換算；3D 與 2.5D 只差在間距。
 public enum IsleGeometry {
-    /// 兩座島中心的距離，單位是一格地塊。2.5D 的沙灘與碼頭比較寬，所以隔得遠一點。
-    public static let skyPitch: Float = 7
-    public static let seaPitch: Float = 8
-    /// 橋不走正中央，才不會撞上瀑布與碼頭。
-    public static let bridgeLane: Float = 1
+    /// 兩座島中心的距離，單位是一格地塊。2.5D 有沙灘與淺灘，所以隔得遠一點。
+    public static let skyPitch: Float = 8.6
+    public static let seaPitch: Float = 9.4
+    /// 橋不走正中央，才不會撞上瀑布與碼頭：左右向的橋接第 1 排，前後向的橋接第 3 欄。
+    static let laneY = 1
+    static let laneX = 3
 
     public static func position(of tile: IsleTile, pitch: Float) -> (x: Float, z: Float) {
         let center = position(of: tile.plot, pitch: pitch)
@@ -78,38 +97,41 @@ public enum IsleGeometry {
         (Float(plot.x) * pitch, Float(plot.y) * pitch)
     }
 
-    /// 世界座標換回地塊；落在島與島之間或還沒開墾的地方回傳 nil。
-    public static func tile(atX x: Float, z: Float, pitch: Float, plots: [IslePlot]) -> IsleTile? {
+    /// 世界座標換回地塊；落在海上或還沒開墾的地方回傳 nil。
+    public static func tile(atX x: Float, z: Float, pitch: Float, lands: [IsleLand]) -> IsleTile? {
         guard x.isFinite, z.isFinite, abs(x) < 1000, abs(z) < 1000 else { return nil }
         let plot = IslePlot(Int((x / pitch).rounded()), Int((z / pitch).rounded()))
-        guard plots.contains(plot) else { return nil }
+        guard let land = lands.first(where: { $0.plot == plot }) else { return nil }
         let lx = Int((x - Float(plot.x) * pitch + 2.5).rounded(.down))
         let ly = Int((z - Float(plot.y) * pitch + 2.5).rounded(.down))
-        let range = 0..<IsleBuildingCatalog.gridSize
-        return range.contains(lx) && range.contains(ly) ? plot.tile(lx, ly) : nil
+        return land.shape.contains(lx, ly) ? plot.tile(lx, ly) : nil
     }
 
-    public static func bridges(between plots: [IslePlot]) -> [IsleBridge] {
-        let owned = Set(plots)
-        return plots.flatMap { plot -> [IsleBridge] in
-            var found: [IsleBridge] = []
-            if owned.contains(IslePlot(plot.x + 1, plot.y)) { found.append(IsleBridge(from: plot, alongX: true)) }
-            if owned.contains(IslePlot(plot.x, plot.y + 1)) { found.append(IsleBridge(from: plot, alongX: false)) }
-            return found
+    public static func bridges(between lands: [IsleLand], pitch: Float) -> [IsleBridge] {
+        lands.flatMap { land -> [IsleBridge] in
+            [true, false].compactMap { alongX in
+                let next = alongX ? IslePlot(land.plot.x + 1, land.plot.y) : IslePlot(land.plot.x, land.plot.y + 1)
+                guard let other = lands.first(where: { $0.plot == next }) else { return nil }
+                let lane = alongX ? laneY : laneX
+                // 兩端各踏進草地一點點，但不碰到地塊
+                let from = Float(land.shape.edges(alongX: alongX, lane: lane).high) - 2 + 0.58
+                let to = pitch + Float(other.shape.edges(alongX: alongX, lane: lane).low) - 2 - 0.58
+                let center = position(of: land.plot, pitch: pitch)
+                let middle = (from + to) / 2, side = Float(lane - 2)
+                return IsleBridge(
+                    alongX: alongX,
+                    x: center.x + (alongX ? middle : side), z: center.z + (alongX ? side : middle),
+                    length: to - from
+                )
+            }
         }
-    }
-
-    /// 橋的中心點。
-    public static func position(of bridge: IsleBridge, pitch: Float) -> (x: Float, z: Float) {
-        let c = position(of: bridge.from, pitch: pitch)
-        return bridge.alongX ? (c.x + pitch / 2, c.z - bridgeLane) : (c.x + bridgeLane, c.z + pitch / 2)
     }
 
     /// 鏡頭對準的中心，以及要看到的範圍半徑（以島中心計，不含島本身）。
     public static func framing(_ focus: IsleFocus, plots: [IslePlot], pitch: Float) -> (x: Float, z: Float, reach: Float) {
         if case .plot(let plot) = focus {
             let c = position(of: plot, pitch: pitch)
-            return (c.x, c.z, 0)
+            return (c.x, c.z, plot == .home ? 0 : 0.9)
         }
         let xs = plots.map { Float($0.x) * pitch }, zs = plots.map { Float($0.y) * pitch }
         guard let minX = xs.min(), let maxX = xs.max(), let minZ = zs.min(), let maxZ = zs.max() else { return (0, 0, 0) }
@@ -119,7 +141,7 @@ public enum IsleGeometry {
 }
 
 /// 擴建規則：每收集 20 棟建築就能再接一座島，最多 3×3 共 9 座。
-/// 一座島有 25 格，所以永遠在島滿之前就能擴建。
+/// 每座島至少有 24 格，所以永遠在島滿之前就能擴建。
 public enum IsleExpansion {
     public static let buildingsPerPlot = 20
     public static let reach = 1
@@ -153,10 +175,15 @@ public enum IsleExpansion {
         }
     }
 
+    /// 還沒用過的形狀，每座島都不重複。
+    public static func openShapes(in world: IsleWorldState) -> [IsleShape] {
+        IsleShape.allCases.filter { shape in !world.lands.contains { $0.shape == shape } }
+    }
+
     @discardableResult
-    public static func expand(_ world: inout IsleWorldState, at slot: IslePlot) -> Bool {
-        guard canExpand(world), openSlots(in: world).contains(slot) else { return false }
-        world.plots.append(slot)
+    public static func expand(_ world: inout IsleWorldState, at slot: IslePlot, shape: IsleShape) -> Bool {
+        guard canExpand(world), openSlots(in: world).contains(slot), openShapes(in: world).contains(shape) else { return false }
+        world.lands.append(IsleLand(slot, shape))
         return true
     }
 }
@@ -172,9 +199,10 @@ public extension IsleBuildingInstance {
 }
 
 public extension IsleWorldState {
-    var capacity: Int { plots.count * IsleBuildingCatalog.totalTiles }
+    var plots: [IslePlot] { lands.map(\.plot) }
+    var capacity: Int { lands.reduce(0) { $0 + $1.shape.capacity } }
 
-    func isLand(_ tile: IsleTile) -> Bool { plots.contains(tile.plot) }
+    func isLand(_ tile: IsleTile) -> Bool { lands.contains { $0.contains(tile) } }
 
     func building(at tile: IsleTile) -> IsleBuildingInstance? {
         buildings.first { !$0.isInWarehouse && $0.tile == tile }
@@ -185,13 +213,15 @@ public extension IsleWorldState {
     }
 
     func plotName(_ plot: IslePlot) -> String {
-        guard let index = plots.firstIndex(of: plot), index > 0 else { return "主島" }
-        return "\(index + 1) 號島"
+        guard plot != .home, let land = lands.first(where: { $0.plot == plot }) else { return "主島" }
+        return land.shape.title
     }
 
     /// 例如「主島第 3 排第 2 格」。
     func placeName(_ tile: IsleTile) -> String {
-        "\(plotName(tile.plot))第 \(tile.localY + 1) 排第 \(tile.localX + 1) 格"
+        // 主島只用中間五排，其他島從最外圈開始數
+        let first = tile.plot == .home ? 1 : 2
+        return "\(plotName(tile.plot))第 \(tile.localY + first) 排第 \(tile.localX + first) 格"
     }
 
     /// 打開首頁時先看最近落成的那座島。

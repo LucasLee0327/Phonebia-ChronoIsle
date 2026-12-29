@@ -126,12 +126,12 @@ public enum IsleSightline {
     /// 正要擺放 `carried` 時，每個空格的好壞。
     public static func hints(for carried: IsleBuildingInstance, in world: IsleWorldState) -> [IsleTile: IsleTileHint] {
         var result: [IsleTile: IsleTileHint] = [:]
-        for plot in world.plots {
-            let others = world.buildings(on: plot).filter { $0.id != carried.id }
+        for land in world.lands {
+            let others = world.buildings(on: land.plot).filter { $0.id != carried.id }
             let taken = Set(others.map(\.tile))
             let base = others.map(Piece.init)
             let before = base.indices.map { visibility(of: $0, in: base) }
-            for tile in plot.tiles where !taken.contains(tile) {
+            for tile in land.tiles where !taken.contains(tile) {
                 var moved = carried
                 moved.tile = tile
                 let pieces = base + [Piece(moved)]
@@ -158,56 +158,50 @@ public enum IsleSightline {
 
     /// 重新安排同一座島上的建築，讓每棟都盡量看得到。同樣的輸入永遠得到同樣的結果。
     /// 回傳每棟的新位置；結果保證不會比原本更擠。
-    public static func arrangement(of buildings: [IsleBuildingInstance], on plot: IslePlot) -> [UUID: IsleTile] {
-        let size = IsleBuildingCatalog.gridSize
-        let items = buildings.prefix(size * size).map { $0 }
+    public static func arrangement(of buildings: [IsleBuildingInstance], on land: IsleLand) -> [UUID: IsleTile] {
+        // 由後往前排好，之後都照這個順序找位置
+        let cells = land.shape.cells.sorted { ($0.x + $0.y, $0.x) < ($1.x + $1.y, $1.x) }
+        let items = buildings.prefix(cells.count).map { $0 }
         guard !items.isEmpty else { return [:] }
         let current = items.map(Piece.init)
 
-        // 起點一：高的站後排、矮的站前排
+        // 起點：高的站後排、矮的站前排
         let tall = items.indices.sorted {
             let a = current[$0].shape, b = current[$1].shape
             let ha = a.rows.lastIndex { $0 != 0 } ?? 0, hb = b.rows.lastIndex { $0 != 0 } ?? 0
             return ha != hb ? ha > hb : $0 < $1
         }
-        let cells = (0..<(size * size)).map { ($0 % size, $0 / size) }
         // 數量不多時先用棋盤格錯開
-        let spread = cells.sorted {
-            let a = ($0.0 + $0.1) % 2, b = ($1.0 + $1.1) % 2
-            return a != b ? a < b : ($0.0 + $0.1, $0.0) < ($1.0 + $1.1, $1.0)
-        }
-        let chosen = spread.prefix(items.count).sorted { ($0.0 + $0.1, $0.0) < ($1.0 + $1.1, $1.0) }
+        let spread = cells.filter { ($0.x + $0.y) % 2 == 0 } + cells.filter { ($0.x + $0.y) % 2 != 0 }
+        let chosen = spread.prefix(items.count).sorted { ($0.x + $0.y, $0.x) < ($1.x + $1.y, $1.x) }
         var staggered = current
-        for (slot, index) in tall.enumerated() { (staggered[index].x, staggered[index].y) = chosen[slot] }
+        for (slot, index) in tall.enumerated() { (staggered[index].x, staggered[index].y) = (chosen[slot].x, chosen[slot].y) }
 
         var starts = [staggered]
         // 目前的排法若有效（同島、不重疊），也拿來當起點
         let tiles = Set(items.map(\.tile))
-        if tiles.count == items.count, tiles.allSatisfy({ $0.plot == plot }) { starts.insert(current, at: 0) }
+        if tiles.count == items.count, tiles.allSatisfy(land.contains) { starts.insert(current, at: 0) }
 
-        let best = starts.map(improve).min { $0.1 < $1.1 }?.0 ?? staggered
+        let best = starts.map { improve($0, cells: cells) }.min { $0.1 < $1.1 }?.0 ?? staggered
         var result: [UUID: IsleTile] = [:]
-        for (index, item) in items.enumerated() { result[item.id] = plot.tile(best[index].x, best[index].y) }
+        for (index, item) in items.enumerated() { result[item.id] = land.plot.tile(best[index].x, best[index].y) }
         return result
     }
 
     /// 反覆試著把一棟移到別格（或兩棟對調），有變好就留下，直到沒有更好的動作。
-    private static func improve(_ start: [Piece]) -> ([Piece], Double) {
-        let size = IsleBuildingCatalog.gridSize
+    private static func improve(_ start: [Piece], cells: [IsleTile]) -> ([Piece], Double) {
         var pieces = start, score = cost(start)
         for _ in 0..<12 {
             var improved = false
             for index in pieces.indices {
-                for cell in 0..<(size * size) {
-                    let x = cell % size, y = cell / size
-                    guard pieces[index].x != x || pieces[index].y != y else { continue }
+                for cell in cells where pieces[index].x != cell.x || pieces[index].y != cell.y {
                     var next = pieces
-                    if let other = pieces.firstIndex(where: { $0.x == x && $0.y == y }) {
+                    if let other = pieces.firstIndex(where: { $0.x == cell.x && $0.y == cell.y }) {
                         next[other].x = pieces[index].x
                         next[other].y = pieces[index].y
                     }
-                    next[index].x = x
-                    next[index].y = y
+                    next[index].x = cell.x
+                    next[index].y = cell.y
                     let value = cost(next)
                     if value < score - 1e-9 {
                         pieces = next

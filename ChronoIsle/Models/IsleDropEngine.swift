@@ -93,8 +93,8 @@ public enum IsleDropEngine {
                     .reduce(sum) { $0 + ($1.plot == tile.plot && occupied.contains($1) ? shadow.2 : 0) }
             }
         }
-        for plot in world.plots.reversed() {
-            let open = plot.tiles.filter { !occupied.contains($0) }
+        for land in world.lands.reversed() {
+            let open = land.tiles.filter { !occupied.contains($0) }
             let ranked = open.map { tile in
                 (tile, crowding(tile), abs(tile.localX - 2) + abs(tile.localY - 2))
             }
@@ -300,7 +300,8 @@ public enum IsleDropEngine {
 
     /// 重新安排一座島，讓每棟盡量不被擋住。
     public static func tidy(_ plot: IslePlot, in world: inout IsleWorldState) {
-        let spots = IsleSightline.arrangement(of: world.buildings(on: plot), on: plot)
+        guard let land = world.lands.first(where: { $0.plot == plot }) else { return }
+        let spots = IsleSightline.arrangement(of: world.buildings(on: plot), on: land)
         for index in world.buildings.indices {
             if let tile = spots[world.buildings[index].id] { world.buildings[index].tile = tile }
         }
@@ -309,11 +310,13 @@ public enum IsleDropEngine {
     /// 平均分配到每座島，再逐島整理。只搬必要的棟數，倉庫不動。
     public static func tidyAll(in world: inout IsleWorldState) {
         while true {
-            let counts = world.plots.map { world.buildings(on: $0).count }
-            guard let most = counts.max(), let least = counts.min(), most - least > 1,
-                  let from = counts.firstIndex(of: most), let to = counts.firstIndex(of: least),
-                  let moving = world.buildings.lastIndex(where: { !$0.isInWarehouse && $0.tile.plot == world.plots[from] }),
-                  let spot = world.plots[to].tiles.first(where: { world.building(at: $0) == nil }) else { break }
+            let counts = world.lands.map { world.buildings(on: $0.plot).count }
+            // 島的大小不同，已經滿的島不能再收
+            let roomy = world.lands.indices.filter { counts[$0] < world.lands[$0].shape.capacity }
+            guard let from = world.lands.indices.max(by: { counts[$0] < counts[$1] }),
+                  let to = roomy.min(by: { counts[$0] < counts[$1] }), counts[from] - counts[to] > 1,
+                  let moving = world.buildings.lastIndex(where: { !$0.isInWarehouse && $0.tile.plot == world.lands[from].plot }),
+                  let spot = world.lands[to].tiles.first(where: { world.building(at: $0) == nil }) else { break }
             world.buildings[moving].tile = spot
         }
         for plot in world.plots { tidy(plot, in: &world) }
