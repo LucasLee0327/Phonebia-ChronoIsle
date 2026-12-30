@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 public struct IsleBreachOverlayView: View {
@@ -16,8 +15,6 @@ public struct IsleBreachOverlayView: View {
     @State private var showQRScanner = false
     @State private var qrFallbackSeconds = 180
     @State private var kaijuDropped = false
-
-    private let l4Ticker = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
 
     public init(session: ActiveBreachSession) {
         self.session = session
@@ -126,7 +123,7 @@ public struct IsleBreachOverlayView: View {
                 coordinator.dismissActiveBreach(outcome: .dismissed, unlockMethod: "grounding")
             }
         }
-        .onReceive(l4Ticker) { _ in
+        .onTick { _ in
             if session.escalationLevel >= 4 && qrFallbackSeconds > 0 {
                 qrFallbackSeconds -= 1
             }

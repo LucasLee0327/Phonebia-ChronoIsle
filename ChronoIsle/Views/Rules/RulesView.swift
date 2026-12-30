@@ -518,7 +518,10 @@ public struct RulesView: View {
 
             Button {
                 HapticAlarmEngine.shared.playSuccessPulse()
-                if let syncURL = SafariSyncBuilder.makeSyncURL(from: store.state) {
+                if let syncURL = SafariSyncBuilder.makeSyncURL(
+                    from: store.state,
+                    backdrop: CustomMediaManager.safariBackdrop(for: store.state)
+                ) {
                     openURL(syncURL)
                 }
             } label: {

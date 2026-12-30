@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 /// 開放時段打開容易分心的 App 時出現：先說要做什麼，拿到剛好夠用的時間。
@@ -11,8 +10,6 @@ public struct PurposeGateView: View {
     @State private var chosen: AccessPurpose?
     @State private var remainingWait = 0
     @State private var grantedPass: EmergencyPass?
-
-    private let ticker = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
 
     public init(app: MonitoredApp) {
         self.app = app
@@ -68,7 +65,7 @@ public struct PurposeGateView: View {
         }
         .background(IsleTheme.deepOceanSlate.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .onReceive(ticker) { _ in
+        .onTick { _ in
             if remainingWait > 0 { remainingWait -= 1 }
         }
     }

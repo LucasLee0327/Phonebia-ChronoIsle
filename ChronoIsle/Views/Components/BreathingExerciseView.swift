@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 public struct BreathingExerciseView: View {
@@ -7,8 +6,6 @@ public struct BreathingExerciseView: View {
 
     @State private var remainingSeconds: Int
     @State private var elapsed: Double = 0.0
-
-    private let ticker = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
 
     public init(durationSeconds: Int = 10, onComplete: @escaping () -> Void) {
         self.durationSeconds = max(4, durationSeconds)
@@ -49,7 +46,7 @@ public struct BreathingExerciseView: View {
                 .foregroundStyle(IsleTheme.silverHalideSecondary)
         }
         .padding(.vertical, 6)
-        .onReceive(ticker) { _ in
+        .onTick(every: 0.1) { _ in
             elapsed += 0.1
             let left = max(0, durationSeconds - Int(floor(elapsed)))
             if left != remainingSeconds {

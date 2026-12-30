@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 public struct ChronoIsleHomeView: View {
@@ -18,7 +17,6 @@ public struct ChronoIsleHomeView: View {
     @State private var reveal: IsleUnboxReveal?
 
     private let quickPresets = [15, 25, 45, 60]
-    private let ticker = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
 
     public init() {}
 
@@ -109,7 +107,7 @@ public struct ChronoIsleHomeView: View {
             .onAppear {
                 selectedMinutes = store.state.mayorProfile.defaultBuildMinutes
             }
-            .onReceive(ticker) { tick in
+            .onTick { tick in
                 now = tick
             }
             .sheet(item: $inspectorTarget, onDismiss: finishInspecting) { target in

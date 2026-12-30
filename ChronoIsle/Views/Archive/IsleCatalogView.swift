@@ -274,23 +274,24 @@ public struct IsleCatalogView: View {
                     .foregroundStyle(IsleTheme.mistSecondary)
                 Spacer()
                 if odds.pityActive {
-                    Text("保底啟動：必出 ED.IV")
+                    Text("保底啟動：必出傳奇")
                         .font(IsleTheme.eyebrow(10, weight: .bold))
                         .foregroundStyle(IsleTheme.cautionYellow)
                 }
             }
             HStack(spacing: 6) {
-                oddsPill("ED.I", odds.ed1Percent, BuildingRarity.ed1Common.color)
-                oddsPill("ED.II", odds.ed2Percent, BuildingRarity.ed2Craft.color)
-                oddsPill("ED.III", odds.ed3Percent, BuildingRarity.ed3Landmark.color)
-                oddsPill("ED.IV", odds.ed4Percent, BuildingRarity.ed4Wonder.color)
+                oddsPill(.ed1Common, odds.ed1Percent)
+                oddsPill(.ed2Craft, odds.ed2Percent)
+                oddsPill(.ed3Landmark, odds.ed3Percent)
+                oddsPill(.ed4Wonder, odds.ed4Percent)
             }
         }
     }
 
-    private func oddsPill(_ code: String, _ pct: Int, _ color: Color) -> some View {
-        VStack(spacing: 2) {
-            Text(code).font(IsleTheme.eyebrow(10, weight: .bold)).foregroundStyle(color)
+    private func oddsPill(_ rarity: BuildingRarity, _ pct: Int) -> some View {
+        let color = rarity.color
+        return VStack(spacing: 2) {
+            Text(rarity.label).font(IsleTheme.eyebrow(10, weight: .bold)).foregroundStyle(color)
             Text("\(pct)%").font(IsleTheme.numeric(12, weight: .bold)).foregroundStyle(IsleTheme.foamIvory)
         }
         .frame(maxWidth: .infinity)
@@ -306,7 +307,7 @@ public struct IsleCatalogView: View {
                 HStack(spacing: 8) {
                     rarityFilterButton(nil, title: "全稀有度")
                     ForEach(BuildingRarity.allCases) { r in
-                        rarityFilterButton(r, title: "\(r.code) \(r.label)")
+                        rarityFilterButton(r, title: r.label)
                     }
                 }
             }
@@ -357,7 +358,7 @@ public struct IsleCatalogView: View {
                         .opacity(isUnlocked ? 1 : 0.28)
                 )
                 .overlay(alignment: .topTrailing) {
-                    Text(def.rarity.code)
+                    Text(def.rarity.label)
                         .font(IsleTheme.eyebrow(10, weight: .bold))
                         .foregroundStyle(isUnlocked ? def.rarity.color : IsleTheme.mistSecondary)
                         .padding(.horizontal, 7)

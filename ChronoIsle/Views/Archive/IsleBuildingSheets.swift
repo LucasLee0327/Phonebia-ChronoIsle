@@ -118,7 +118,7 @@ public struct IsleRarityBadge: View {
     let rarity: BuildingRarity
 
     public var body: some View {
-        Text("\(rarity.code) · \(rarity.label)")
+        Text(rarity.label)
             .font(IsleTheme.eyebrow(11, weight: .bold))
             .foregroundStyle(rarity.color)
             .padding(.horizontal, 9)

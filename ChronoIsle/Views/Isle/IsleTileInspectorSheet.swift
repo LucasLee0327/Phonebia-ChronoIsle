@@ -110,7 +110,7 @@ public struct IsleTileInspectorSheet: View {
                             .font(IsleTheme.display(20, weight: .bold))
                             .foregroundStyle(IsleTheme.foamIvory)
                         Spacer()
-                        Text("\(def.rarity.code) · \(def.rarity.label)")
+                        Text(def.rarity.label)
                             .font(IsleTheme.eyebrow(11, weight: .bold))
                             .foregroundStyle(def.rarity.color)
                             .padding(.horizontal, 8)
