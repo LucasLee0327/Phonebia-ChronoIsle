@@ -138,6 +138,33 @@ public enum CustomMediaManager {
         return decoded
     }
 
+    /// 要送給 Safari 封鎖頁的背景圖。沒開自訂背景時回傳 nil，封鎖頁會改用內建島嶼圖。
+    public static func safariBackdrop(for state: PhonebiaState) -> Data? {
+        guard state.alarmSettings.customBackdropEnabled,
+              let item = state.alarmSettings.pickCustomMedia(from: state.customMedia),
+              let data = try? Data(contentsOf: fileURL(for: item)) else { return nil }
+        return compactJPEG(from: data)
+    }
+
+    /// 圖片是跟著同步網址傳過去的，所以要壓到很小；GIF 只取第一格。
+    static func compactJPEG(from data: Data, maxBytes: Int = 30_000) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        for pixelSize in [900, 720, 540, 360, 200] {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: pixelSize,
+                kCGImageSourceCreateThumbnailWithTransform: true
+            ]
+            guard let frame = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            for quality in [0.6, 0.45, 0.3] {
+                if let jpeg = UIImage(cgImage: frame).jpegData(compressionQuality: quality), jpeg.count <= maxBytes {
+                    return jpeg
+                }
+            }
+        }
+        return nil
+    }
+
     public static func loadAnimatedUIImage(for item: CustomMediaItem) -> UIImage? {
         guard let decoded = loadGIFData(for: item, maxPixelSize: 1280) else {
             let url = fileURL(for: item)

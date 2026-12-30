@@ -291,7 +291,7 @@ public enum BehaviorAnalyticsEngine {
 
         let title: String
         if focusMinutes >= 1200 || highestRarity == .ed4Wonder {
-            title = "奇蹟金頂・傳奇島嶼市長"
+            title = "傳奇島嶼市長"
         } else if dividend.studyRedirectCount >= 5 {
             title = "衝動煉金術師・學霸領航員"
         } else if state.isleWorld.totalRuinsRepaired >= 3 || blockedCount >= 20 {

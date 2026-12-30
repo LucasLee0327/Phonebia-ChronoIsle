@@ -1,12 +1,16 @@
 (() => {
   const STORAGE_KEY = "phonebia_state";
-  const SYNC_HASH_PREFIX = "#phonebia_sync=";
-  const HOST_ID = "phonebia-web-shield-root";
+  const BACKDROP_KEY = "chronoisle_backdrop";
+  // 前綴、元素 ID 和同步網址都不能和 Phonebia 的擴充相同：兩個都裝時會互搶畫面、互蓋規則
+  const SYNC_HASH_PREFIX = "#chronoisle_sync=";
+  const SYNC_IMAGE_SEPARATOR = "&img=";
+  const HOST_ID = "chronoisle-web-shield-root";
   // 同步頁固定開在這個網址；其他網站就算帶著同樣的 hash 也不能改寫封鎖規則
   const SYNC_HOST = "github.com";
-  const SYNC_PATH_PREFIX = "/lucaslee0327/";
+  const SYNC_PATH_PREFIX = "/lucaslee0327/phonebia-chronoisle";
   // 目前蓋在頁面上的內容：同一條封鎖不重畫，同步確認不被輪詢蓋掉
   let mountedKey = "";
+  let mountedHost = null;
   let lastTriggeredKey = "";
   let lastTriggeredAt = 0;
 
@@ -19,7 +23,7 @@
     return val.replace(/^\.+|\.+$/g, "");
   }
 
-  function decodeBase64UrlUTF8(b64url) {
+  function decodeBase64Url(b64url) {
     let b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
     while (b64.length % 4 !== 0) b64 += "=";
     const binary = atob(b64);
@@ -27,7 +31,11 @@
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-    return new TextDecoder("utf-8").decode(bytes);
+    return bytes;
+  }
+
+  function decodeBase64UrlUTF8(b64url) {
+    return new TextDecoder("utf-8").decode(decodeBase64Url(b64url));
   }
 
   function domainMatches(host, ruleDomain) {
@@ -94,13 +102,21 @@
   }
 
   function removeShieldOverlay() {
-    const existing = document.getElementById(HOST_ID);
-    if (existing) existing.remove();
+    if (mountedHost) mountedHost.remove();
+    mountedHost = null;
     mountedKey = "";
   }
 
   function isMounted(key) {
-    return mountedKey === key && Boolean(document.getElementById(HOST_ID));
+    return mountedKey === key && Boolean(mountedHost);
+  }
+
+  // 放進瀏覽器的最上層，網頁或其他擴充的 z-index 再高也蓋不住
+  function attachHost() {
+    if (!mountedHost.isConnected) document.documentElement.appendChild(mountedHost);
+    try {
+      if (!mountedHost.matches(":popover-open")) mountedHost.showPopover();
+    } catch (_) {}
   }
 
   function isTrustedSyncPage() {
@@ -113,7 +129,7 @@
     return Boolean(payload) && typeof payload === "object" && Array.isArray(payload.websites);
   }
 
-  function mountOverlay(key, htmlContent) {
+  function mountOverlay(key, htmlContent, onMount) {
     const attach = () => {
       const target = document.documentElement || document.body;
       if (!target) {
@@ -123,11 +139,15 @@
       removeShieldOverlay();
       const host = document.createElement("div");
       host.id = HOST_ID;
-      host.style.cssText = "position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;";
+      host.setAttribute("popover", "manual");
+      host.style.cssText = "display:block;position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;"
+        + "max-width:none;max-height:none;margin:0;padding:0;border:0;background:#0B0B0A;overflow:hidden;";
       const shadow = host.attachShadow({ mode: "open" });
       shadow.innerHTML = htmlContent;
-      target.appendChild(host);
+      mountedHost = host;
       mountedKey = key;
+      attachHost();
+      if (onMount) onMount(shadow);
     };
     attach();
   }
@@ -195,10 +215,46 @@
     `);
   }
 
+  // 同一網站十分鐘內固定同一句，網頁重新載入也不會一直換
+  function pickQuote(quotes, domain, date) {
+    let seed = Math.floor(date.getTime() / 600000);
+    for (const ch of domain) seed = (seed * 31 + ch.codePointAt(0)) >>> 0;
+    return quotes[seed % quotes.length];
+  }
+
+  // 用 canvas 畫圖：很多網站的安全政策會擋掉外來的 <img>
+  async function drawBackdrop(canvas, b64) {
+    if (!b64) return false;
+    try {
+      const bitmap = await createImageBitmap(new Blob([decodeBase64Url(b64)]));
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      canvas.dataset.ready = "1";
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // 先用 App 同步過來的圖片；沒有或壞掉時用內建的島嶼夜景
+  async function paintBackdrop(canvas) {
+    try {
+      const stored = await browser.storage.local.get(BACKDROP_KEY);
+      if (await drawBackdrop(canvas, stored && stored[BACKDROP_KEY])) return;
+      await drawBackdrop(canvas, await browser.runtime.sendMessage({ type: "default-backdrop" }));
+    } catch (err) {
+      console.warn("Chrono Isle backdrop error:", err);
+    }
+  }
+
   function showBlockedScreen(state, match) {
     const domain = normalizeDomain(match.site.domain);
     const key = "block:" + domain + ":" + match.ruleTitle;
-    if (isMounted(key)) return;
+    if (isMounted(key)) {
+      attachHost();
+      return;
+    }
     try {
       window.stop();
     } catch (_) {}
@@ -206,7 +262,7 @@
     const quotes = Array.isArray(state.quotes) && state.quotes.length > 0
       ? state.quotes
       : ["非開放時段，請先放下手機"];
-    const quote = quotes[Math.floor(Math.random() * quotes.length)];
+    const quote = pickQuote(quotes, domain, new Date());
     const alarmURL = "phonebiaisle://alarm?site=" + encodeURIComponent(domain);
     const emergencyURL = "phonebiaisle://emergency?site=" + encodeURIComponent(domain);
 
@@ -216,20 +272,30 @@
         .wrap {
           box-sizing: border-box;
           width: 100%; height: 100%;
-          background: radial-gradient(circle at top, rgba(224, 69, 56, 0.28), #0B0B0A 65%);
+          position: relative;
+          background: linear-gradient(rgba(11, 11, 10, 0.5), rgba(11, 11, 10, 0.2) 30%, rgba(11, 11, 10, 0.85));
           color: #F2ECE1;
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
           display: flex; flex-direction: column; justify-content: space-between;
           padding: 44px 22px 34px;
           overflow-y: auto;
         }
+        .backdrop {
+          position: absolute; inset: 0;
+          width: 100%; height: 100%;
+          object-fit: cover;
+        }
         .top {
           display: flex; justify-content: space-between; align-items: center;
           font-family: ui-monospace, SFMono-Regular, monospace;
-          font-size: 12px; font-weight: 700; color: #E04538;
+          font-size: 12px; font-weight: 700; color: #FF8A7E;
+          text-shadow: 0 1px 4px #0B0B0A;
         }
         .mid {
-          text-align: center; max-width: 420px; margin: auto;
+          box-sizing: border-box;
+          text-align: center; width: 100%; max-width: 420px; margin: auto auto 0;
+          background: rgba(11, 11, 10, 0.72);
+          border-radius: 18px; padding: 22px 18px;
         }
         .pill {
           display: inline-block;
@@ -267,6 +333,7 @@
           border: 1px solid rgba(104, 166, 145, 0.35);
         }
       </style>
+      <canvas class="backdrop"></canvas>
       <div class="wrap">
         <div class="top">
           <span>● WEB-SHIELD · INTERCEPT</span>
@@ -283,7 +350,7 @@
           <a class="btn-secondary" href="${emergencyURL}">真的有急事？申請無聲緊急通行 →</a>
         </div>
       </div>
-    `);
+    `, (shadow) => paintBackdrop(shadow.querySelector(".backdrop")));
 
     if (state.autoTriggerAlarm) {
       const nowMs = Date.now();
@@ -303,14 +370,14 @@
     const hash = window.location.hash || "";
     if (!hash.startsWith(SYNC_HASH_PREFIX) || !isTrustedSyncPage()) return false;
 
-    const encoded = hash.slice(SYNC_HASH_PREFIX.length);
+    const [encoded, backdrop = ""] = hash.slice(SYNC_HASH_PREFIX.length).split(SYNC_IMAGE_SEPARATOR);
     if (!encoded) return false;
 
     try {
       const jsonString = decodeBase64UrlUTF8(encoded);
       const payload = JSON.parse(jsonString);
       if (isValidPayload(payload)) {
-        await browser.storage.local.set({ [STORAGE_KEY]: payload });
+        await browser.storage.local.set({ [STORAGE_KEY]: payload, [BACKDROP_KEY]: backdrop });
         showSyncConfirmation(payload);
         try {
           history.replaceState(null, "", window.location.pathname + window.location.search);

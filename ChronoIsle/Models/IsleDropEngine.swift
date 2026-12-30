@@ -67,7 +67,7 @@ public enum IsleDropEngine {
     }
 
     /// 保底計數只在拆箱時更新；若有未拆的禮盒，先把它們「拆開後」的計數推算出來，
-    /// 否則計數停在 7 時，囤箱不拆會讓後面每一箱都必出 ED.IV。
+    /// 否則計數停在 7 時，囤箱不拆會讓後面每一箱都必出傳奇。
     public static func effectivePityCounter(in world: IsleWorldState) -> Int {
         world.unopenedGifts.reduce(world.pityCounter) { counter, gift in
             gift.definition.rarity == .ed4Wonder ? 0 : counter + 1

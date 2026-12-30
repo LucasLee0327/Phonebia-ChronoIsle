@@ -69,7 +69,7 @@ public struct IsleYearInReviewView: View {
                     slideView(
                         3, eyebrow: "04 · 建築收藏",
                         title: "奇蹟圖鑑 \(summary.discoveredBuildingCount) / \(summary.totalCatalogCount)",
-                        bigStat: summary.highestRarity.code,
+                        bigStat: summary.highestRarity.label,
                         detail: summary.signatureBuilding.map { "鎮島之寶：\($0.definition.name)" } ?? "持續開工解鎖你的鎮島地標！"
                     ).tag(3)
                 }

@@ -1,12 +1,9 @@
-import Combine
 import SwiftUI
 
 public struct RootTabView: View {
     @State private var store = PhonebiaStore.shared
     @State private var router = AppRouter.shared
     @State private var now = Date()
-
-    private let ticker = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
 
     public init() {}
 
@@ -41,7 +38,7 @@ public struct RootTabView: View {
             }
         }
         .background(IsleTheme.deepOceanSlate.ignoresSafeArea())
-        .onReceive(ticker) { tick in
+        .onTick { tick in
             now = tick
             store.pruneExpiredSessions(now: tick, saveIfChanged: true)
         }

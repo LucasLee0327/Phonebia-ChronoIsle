@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 public struct GroundingExerciseView: View {
@@ -16,8 +15,6 @@ public struct GroundingExerciseView: View {
 
     @State private var remainingSeconds: Int
     @State private var checkedSteps: Set<Int> = []
-
-    private let ticker = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
 
     public init(
         durationSeconds: Int = 30,
@@ -91,7 +88,7 @@ public struct GroundingExerciseView: View {
             ))
             .disabled(!canComplete)
         }
-        .onReceive(ticker) { _ in
+        .onTick { _ in
             if remainingSeconds > 0 {
                 remainingSeconds -= 1
             }

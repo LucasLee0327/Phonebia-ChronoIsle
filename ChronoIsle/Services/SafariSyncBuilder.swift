@@ -35,7 +35,9 @@ public struct SafariSyncPayload: Codable, Equatable, Sendable {
 
 public enum SafariSyncBuilder {
     public static let syncBaseURL = "https://github.com/LucasLee0327/Phonebia-ChronoIsle"
-    public static let hashPrefix = "phonebia_sync="
+    public static let hashPrefix = "chronoisle_sync="
+    /// 封鎖頁背景圖接在規則後面，不塞進 JSON，避免多一次 Base64 膨脹。
+    public static let imageSeparator = "&img="
 
     public static func buildPayload(
         from state: PhonebiaState,
@@ -109,22 +111,28 @@ public enum SafariSyncBuilder {
     public static func makeSyncURL(
         from state: PhonebiaState,
         returnToDomain: String? = nil,
+        backdrop: Data? = nil,
         now: Date = Date()
     ) -> URL? {
         let payload = buildPayload(from: state, returnToDomain: returnToDomain, now: now)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(payload) else { return nil }
-        let base64url = data.base64EncodedString()
+        let image = backdrop.map { imageSeparator + base64URL($0) } ?? ""
+        return URL(string: "\(syncBaseURL)#\(hashPrefix)\(base64URL(data))\(image)")
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
-        return URL(string: "\(syncBaseURL)#\(hashPrefix)\(base64url)")
     }
 
     public static func decodeSyncPayload(from url: URL) -> SafariSyncPayload? {
         guard let fragment = url.fragment, fragment.hasPrefix(hashPrefix) else { return nil }
-        var base64 = String(fragment.dropFirst(hashPrefix.count))
+        let encoded = fragment.dropFirst(hashPrefix.count)
+        var base64 = String(encoded.range(of: imageSeparator).map { encoded[..<$0.lowerBound] } ?? encoded)
             .replacingOccurrences(of: "-", with: "+")
             .replacingOccurrences(of: "_", with: "/")
         let remainder = base64.count % 4

@@ -90,6 +90,7 @@ public enum ResolvedTimeOfDay: String, Hashable, Sendable {
     }
 }
 
+/// 稀有度。`ed1`–`ed4` 是已存在使用者手機裡的儲存值，不能改；畫面一律顯示 `label`。
 public enum BuildingRarity: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     case ed1Common = "ed1"
     case ed2Craft = "ed2"
@@ -107,21 +108,12 @@ public enum BuildingRarity: String, Codable, CaseIterable, Hashable, Sendable, I
         }
     }
 
-    public var code: String {
-        switch self {
-        case .ed1Common: return "ED.I"
-        case .ed2Craft: return "ED.II"
-        case .ed3Landmark: return "ED.III"
-        case .ed4Wonder: return "ED.IV"
-        }
-    }
-
     public var label: String {
         switch self {
         case .ed1Common: return "普通"
-        case .ed2Craft: return "精工"
-        case .ed3Landmark: return "地標"
-        case .ed4Wonder: return "奇蹟金頂"
+        case .ed2Craft: return "稀有"
+        case .ed3Landmark: return "史詩"
+        case .ed4Wonder: return "傳奇"
         }
     }
 

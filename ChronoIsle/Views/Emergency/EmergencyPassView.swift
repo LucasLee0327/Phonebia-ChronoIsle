@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 public struct EmergencyPassView: View {
@@ -28,7 +27,6 @@ public struct EmergencyPassView: View {
     @State private var showSettingsSheet: Bool = false
     @State private var now: Date = Date()
 
-    private let timer = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
     @State private var lastWholeSecondTick: Date = Date()
 
     public init(isPresentedAsSheet: Bool = false) {
@@ -103,7 +101,7 @@ public struct EmergencyPassView: View {
                     stage = .configureRequest
                 }
             }
-            .onReceive(timer) { tick in
+            .onTick(every: 0.1) { tick in
                 now = tick
                 handleTimerTick(at: tick)
             }
@@ -553,11 +551,17 @@ public struct EmergencyPassView: View {
                         .foregroundStyle(IsleTheme.silverHalideSecondary)
                         .multilineTextAlignment(.center)
 
-                    if let app = store.findApp(id: pass.appID), let domain = app.websiteDomain,
-                       let syncURL = SafariSyncBuilder.makeSyncURL(from: store.state, returnToDomain: domain) {
+                    if let app = store.findApp(id: pass.appID), let domain = app.websiteDomain {
                         // 網站由 Safari 擴充攔截，擴充要收到新的通行證才會放行
                         Button {
-                            openURL(syncURL)
+                            // 按下才產生網址：這個畫面每 0.1 秒重畫，不能每次都壓一張圖
+                            if let syncURL = SafariSyncBuilder.makeSyncURL(
+                                from: store.state,
+                                returnToDomain: domain,
+                                backdrop: CustomMediaManager.safariBackdrop(for: store.state)
+                            ) {
+                                openURL(syncURL)
+                            }
                         } label: {
                             Label("同步通行證到 Safari 並前往 \(domain)", systemImage: "safari.fill")
                                 .frame(maxWidth: .infinity)
