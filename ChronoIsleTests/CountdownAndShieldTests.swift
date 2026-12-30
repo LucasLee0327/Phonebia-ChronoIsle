@@ -52,6 +52,13 @@ final class CountdownAndShieldTests: XCTestCase {
         let script = try String(contentsOf: extensionResource("content.js"), encoding: .utf8)
         let picture = try Data(contentsOf: extensionResource("backdrop.jpg")).base64EncodedString()
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        // 不放進視窗的話，WebKit 會當成背景網頁，把計時器放慢
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        window.rootViewController?.view.addSubview(web)
+        defer { window.isHidden = true }
         web.loadHTMLString("<body>feed</body>", baseURL: URL(string: "https://x.com/"))
         for _ in 0..<50 where web.isLoading { try await Task.sleep(for: .milliseconds(100)) }
 
@@ -74,19 +81,21 @@ final class CountdownAndShieldTests: XCTestCase {
           return [root?.querySelector("h1")?.textContent ?? "", root?.querySelector("canvas")?.dataset.ready ?? ""];
         })()
         """
-        // 模擬器剛啟動時解圖較慢，先等圖片出現再開始取樣
-        for _ in 0..<30 {
-            let value = try await web.evaluateJavaScript(probe)
-            if (value as? [String])?.last == "1" { break }
-            try await Task.sleep(for: .milliseconds(500))
-        }
         var quotes: Set<String> = []
         for _ in 0..<4 {
-            try await Task.sleep(for: .seconds(2))
-            let value = try await web.evaluateJavaScript(probe)
+            // 等封鎖畫面出現（或被清掉後補回來）再取樣，不賭固定秒數
+            var value = try await web.evaluateJavaScript(probe)
+            for _ in 0..<30 where !((value as? [String])?.last == "1") {
+                try await Task.sleep(for: .milliseconds(500))
+                value = try await web.evaluateJavaScript(probe)
+            }
             let result = try XCTUnwrap(value as? [String])
             quotes.insert(result[0])
             XCTAssertEqual(result[1], "1", "封鎖頁要有背景圖片")
+            // 停留期間也不能換句
+            try await Task.sleep(for: .seconds(2))
+            let later = try await web.evaluateJavaScript(probe)
+            quotes.insert((later as? [String])?.first ?? "")
             // 模擬網頁自己重畫，把封鎖畫面清掉
             _ = try await web.evaluateJavaScript("document.querySelector('[id$=web-shield-root]')?.remove(); true")
         }
