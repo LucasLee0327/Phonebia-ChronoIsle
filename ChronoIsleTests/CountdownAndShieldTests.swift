@@ -37,7 +37,8 @@ final class CountdownAndShieldTests: XCTestCase {
         window.isHidden = false
         defer { window.isHidden = true }
         try await Task.sleep(for: .seconds(4))
-        XCTAssertGreaterThanOrEqual(counter.ticks, 3, "上層一直重畫時，倒數不能停住")
+        // 正常約 7～8 次；計時器被換掉時實測只有 2 次
+        XCTAssertGreaterThanOrEqual(counter.ticks, 5, "上層一直重畫時，倒數不能停住")
     }
 
     // MARK: - 網站封鎖頁
@@ -73,6 +74,12 @@ final class CountdownAndShieldTests: XCTestCase {
           return [root?.querySelector("h1")?.textContent ?? "", root?.querySelector("canvas")?.dataset.ready ?? ""];
         })()
         """
+        // 模擬器剛啟動時解圖較慢，先等圖片出現再開始取樣
+        for _ in 0..<30 {
+            let value = try await web.evaluateJavaScript(probe)
+            if (value as? [String])?.last == "1" { break }
+            try await Task.sleep(for: .milliseconds(500))
+        }
         var quotes: Set<String> = []
         for _ in 0..<4 {
             try await Task.sleep(for: .seconds(2))
