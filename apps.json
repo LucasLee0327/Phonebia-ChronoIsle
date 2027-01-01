@@ -15,6 +15,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.24",
+          "buildVersion": "24",
+          "date": "2027-01-01T21:32:24Z",
+          "localizedDescription": "feat(isle): 無縫方形板塊、204 棟建築與 17 個系列、多格建築與旋轉 (#8)\n\n板塊統一 7×7 無縫相接，擴建三選一；新增 162 棟建築與系列收集；建築可佔多格、可旋轉；修正舊建築破圖。舊紀錄自動轉換，建築不會遺失。\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "downloadURL": "https://github.com/LucasLee0327/Phonebia-ChronoIsle/releases/download/v1.0.24/ChronoIsle-1.0.24-unsigned.ipa",
+          "size": 4435046,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.22",
           "buildVersion": "22",
           "date": "2026-12-30T14:28:33Z",
