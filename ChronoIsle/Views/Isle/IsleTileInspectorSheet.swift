@@ -73,7 +73,8 @@ public struct IsleTileInspectorSheet: View {
 
     @ViewBuilder
     private func buildingDetail(_ b: IsleBuildingInstance) -> some View {
-        IsleMiniatureView(instance: b, time: .day)
+        IsleMiniatureView(instance: b, time: .day, large: true)
+            .padding(14)
             .frame(maxWidth: .infinity)
             .frame(height: 190)
             .background(IsleMiniatureBackdrop())

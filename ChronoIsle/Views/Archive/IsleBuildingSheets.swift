@@ -37,12 +37,12 @@ public struct IsleUnboxRevealView: View {
                     .rotationEffect(.degrees(raySpin ? 360 : 0))
                     .opacity(isRevealed ? 1 : 0)
 
-                IsleMiniatureView(instance: giftStandIn, time: .day)
+                IsleMiniatureView(instance: giftStandIn, time: .day, large: true)
                     .frame(width: 190, height: 240)
                     .scaleEffect(isRevealed ? 1.5 : 1)
                     .opacity(isRevealed ? 0 : 1)
 
-                IsleMiniatureView(instance: instance, time: .day)
+                IsleMiniatureView(instance: instance, time: .day, large: true)
                     .frame(width: 230, height: 290)
                     .scaleEffect(isRevealed ? 1 : 0.3)
                     .opacity(isRevealed ? 1 : 0)
@@ -182,7 +182,8 @@ public struct IsleBuildingDetailSheet: View {
             ScrollView {
                 VStack(spacing: 18) {
                     ZStack(alignment: .bottomTrailing) {
-                        IsleMiniatureView(definition: definition, time: showsNight ? .night : .day, silhouette: !unlocked)
+                        IsleMiniatureView(definition: definition, time: showsNight ? .night : .day, silhouette: !unlocked, large: true)
+                            .padding(22)
                             .frame(maxWidth: .infinity)
                             .frame(height: 270)
                             .background(IsleMiniatureBackdrop(night: showsNight))

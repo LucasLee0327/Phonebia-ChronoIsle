@@ -27,6 +27,7 @@ public final class IsleMiniatureCache: @unchecked Sendable {
 
     private let masks = NSCache<NSString, Mask>()
     private let stills = NSCache<NSString, UIImage>()
+    private let portraits = NSCache<NSString, UIImage>()
     private let loops = NSCache<NSString, Loop>()
 
     private let backdrops = NSCache<NSString, UIImage>()
@@ -163,6 +164,7 @@ public final class IsleMiniatureCache: @unchecked Sendable {
         masks.countLimit = 260
         // 圖鑑有兩百多棟，捲一輪不用重畫
         stills.countLimit = 320
+        portraits.countLimit = 260
         // 群島擴建後同時上場的款式變多；同款共用同一份影格
         loops.countLimit = 48
     }
@@ -207,6 +209,33 @@ public final class IsleMiniatureCache: @unchecked Sendable {
 
     public func cachedStill(for instance: IsleBuildingInstance, time: ResolvedTimeOfDay) -> UIImage? {
         stills.object(forKey: Self.imageKey(for: instance, time: time) as NSString)
+    }
+
+    private static func portraitKey(_ instance: IsleBuildingInstance, _ time: ResolvedTimeOfDay, _ large: Bool) -> NSString {
+        "\(imageKey(for: instance, time: time))|\(large ? "large" : "card")" as NSString
+    }
+
+    public func cachedPortrait(for instance: IsleBuildingInstance, time: ResolvedTimeOfDay, large: Bool) -> UIImage? {
+        portraits.object(forKey: Self.portraitKey(instance, time, large))
+    }
+
+    /// 卡片上用的圖：裁掉四周空白，建築才會占滿卡片。小建築保留一點邊，看得出比大建築小。
+    public func portrait(for instance: IsleBuildingInstance, time: ResolvedTimeOfDay, large: Bool) -> UIImage? {
+        let key = Self.portraitKey(instance, time, large)
+        if let hit = portraits.object(forKey: key) { return hit }
+        let scale: Float = large ? 7 : 4
+        let bitmap = Self.render(IsleBlueprints.model(for: instance, time: time).triangles(), instance, time, scale)
+        guard let content = IsleMiniatureRenderer.Bitmap.contentBounds(of: [bitmap]) else { return nil }
+        let margin = Int(scale * 3)
+        let width = min(bitmap.width, max(content.width + margin * 2, Int(scale * 80)))
+        let height = min(bitmap.height, max(content.height + margin * 2, Int(scale * 70)))
+        let left = content.x + content.width / 2 - width / 2
+        let top = content.y + content.height + margin - height
+        let x = min(max(0, left), bitmap.width - width)
+        let y = min(max(0, top), bitmap.height - height)
+        guard let image = Self.image(bitmap.cropped(to: (x, y, width, height)), scale: scale) else { return nil }
+        portraits.setObject(image, forKey: key)
+        return image
     }
 
     /// 逐格動畫。影格裁到有內容的範圍，記憶體約省一半。
@@ -324,26 +353,28 @@ public struct IsleMiniatureView: View {
     private let instance: IsleBuildingInstance
     private let time: ResolvedTimeOfDay
     private let silhouette: Bool
+    private let large: Bool
     @State private var image: UIImage?
 
-    public init(definition: IsleBuildingDefinition, time: ResolvedTimeOfDay = .day, silhouette: Bool = false, ruined: Bool = false) {
+    public init(definition: IsleBuildingDefinition, time: ResolvedTimeOfDay = .day, silhouette: Bool = false, ruined: Bool = false, large: Bool = false) {
         self.init(
             instance: IsleBuildingInstance(buildingKey: definition.key, gridX: 0, gridY: 0, isRuined: ruined),
-            time: time, silhouette: silhouette
+            time: time, silhouette: silhouette, large: large
         )
     }
 
-    public init(instance: IsleBuildingInstance, time: ResolvedTimeOfDay = .day, silhouette: Bool = false) {
+    public init(instance: IsleBuildingInstance, time: ResolvedTimeOfDay = .day, silhouette: Bool = false, large: Bool = false) {
         self.instance = instance
         self.time = time
         self.silhouette = silhouette
+        self.large = large
     }
 
     private var artKey: String { IsleMiniatureCache.imageKey(for: instance, time: time) }
 
     public var body: some View {
         Group {
-            if let shown = IsleMiniatureCache.shared.cachedStill(for: instance, time: time) ?? image {
+            if let shown = IsleMiniatureCache.shared.cachedPortrait(for: instance, time: time, large: large) ?? image {
                 if silhouette {
                     Image(uiImage: shown)
                         .renderingMode(.template)
@@ -360,9 +391,9 @@ public struct IsleMiniatureView: View {
             }
         }
         .task(id: artKey) {
-            let target = instance, time = time
+            let target = instance, time = time, large = large
             image = await Task.detached(priority: .userInitiated) {
-                IsleMiniatureCache.shared.still(for: target, time: time)
+                IsleMiniatureCache.shared.portrait(for: target, time: time, large: large)
             }.value
         }
         .accessibilityHidden(true)

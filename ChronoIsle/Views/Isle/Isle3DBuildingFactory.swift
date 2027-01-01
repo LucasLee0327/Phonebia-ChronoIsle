@@ -268,20 +268,36 @@ public enum Isle3DBuildingFactory {
     /// 裝飾節點用這個名字；點擊判定會略過，燈塔光束才不會攔走其他建築的點擊。
     static let decorationName = "decor"
 
+    private static func beamGradient(_ color: IslePaint, strength: CGFloat) -> UIImage {
+        let size = CGSize(width: 4, height: 64)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            for row in 0..<64 {
+                let k = strength * pow(1 - CGFloat(row) / 63, 1.4)
+                UIColor(red: CGFloat(color.r) * k, green: CGFloat(color.g) * k, blue: CGFloat(color.b) * k, alpha: 1).setFill()
+                context.fill(CGRect(x: 0, y: row, width: 4, height: 1))
+            }
+        }
+    }
+
     private static func beaconNode(at origin: V3, color: IslePaint, strength: CGFloat) -> SCNNode {
         let rig = SCNNode()
         rig.name = decorationName
         rig.position = SCNVector3(origin.x, origin.y, origin.z)
         let material = SCNMaterial()
         material.lightingModel = .constant
-        material.diffuse.contents = uiColor(color)
-        material.transparency = 0.15 * strength
+        // 疊加混色不看透明度，所以把強度直接乘進顏色；越遠越暗，末端才不會像一塊實心的板子
+        material.diffuse.contents = beamGradient(color, strength: 0.34 * strength)
         material.blendMode = .add
         material.writesToDepthBuffer = false
+        let hidden = SCNMaterial()
+        hidden.colorBufferWriteMask = []
+        hidden.writesToDepthBuffer = false
         for side in [Float(1), Float(-1)] {
             let beam = SCNCone(topRadius: 0.04, bottomRadius: 0.22, height: 1.3)
             beam.radialSegmentCount = 16
-            beam.materials = [material]
+            beam.materials = [material, hidden, hidden]
             let node = SCNNode(geometry: beam)
             node.position = SCNVector3(side * 0.72, 0, 0)
             node.eulerAngles = SCNVector3(0, 0, side * .pi / 2)

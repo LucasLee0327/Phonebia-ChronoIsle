@@ -28,8 +28,8 @@ enum IsleSkyPainter {
         case .day:
             return Palette(
                 top: rgb(0.22, 0.52, 0.92), middle: rgb(0.48, 0.74, 0.98), bottom: rgb(0.83, 0.95, 1.0),
-                sun: rgb(1.0, 0.96, 0.86), sunIntensity: 1000,
-                ambient: rgb(0.82, 0.90, 1.0), ambientIntensity: 320, environmentIntensity: 0.62
+                sun: rgb(1.0, 0.96, 0.86), sunIntensity: 840,
+                ambient: rgb(0.82, 0.90, 1.0), ambientIntensity: 250, environmentIntensity: 0.48
             )
         case .dusk:
             return Palette(

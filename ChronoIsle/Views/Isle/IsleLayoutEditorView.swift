@@ -225,7 +225,7 @@ public struct IsleLayoutEditorView: View {
     private func warehouseCard(_ item: IsleBuildingInstance) -> some View {
         VStack(spacing: 4) {
             IsleMiniatureView(instance: item)
-                .frame(width: 52, height: 62)
+                .frame(width: 80, height: 62)
             Text(Self.name(item))
                 .font(IsleTheme.body(11, weight: .medium))
                 .foregroundStyle(IsleTheme.foamIvory)
