@@ -109,15 +109,15 @@ final class IsleEvolutionTests: XCTestCase {
         let store = PhonebiaStore(fileURL: url)
         let plate = IsleExpansion.offers(in: store.state.isleWorld)[0], left = IslePlot(-1, 0)
         XCTAssertTrue(store.expandIsland(at: left, plate: plate, turn: 2))
-        let id = store.state.isleWorld.buildings[0].id, target = IsleLand(left, plate, turn: 2).tiles[0]
-        XCTAssertNotNil(store.placeBuilding(id: id, at: target))
+        let id = store.state.isleWorld.buildings[1].id, target = IsleLand(left, plate, turn: 2).tiles[0]
+        XCTAssertEqual(store.placeBuilding(id: id, at: target), .placed)
         XCTAssertTrue(store.rotateBuilding(id: id))
         store.setWishSeries(.galaxy)
 
         let reopened = PhonebiaStore(fileURL: url).state.isleWorld
         XCTAssertEqual(reopened.lands, [.home, IsleLand(left, plate, turn: 2)])
-        XCTAssertEqual(reopened.buildings[0].tile, store.state.isleWorld.buildings[0].tile)
-        XCTAssertEqual(reopened.buildings[0].turn, 1)
+        XCTAssertEqual(reopened.buildings[1].tile, target)
+        XCTAssertEqual(reopened.buildings[1].turn, 1)
         XCTAssertEqual(reopened.wishSeries, "galaxy")
     }
 
