@@ -48,6 +48,10 @@ targets:
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/Frameworks"
+      configs:
+        # 圖都是程式現場算的；測試要檢查兩百多棟建築，沒開最佳化會慢幾十倍
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
     dependencies:
       - package: ZIPFoundation
       - target: ChronoIsleSafariExtension

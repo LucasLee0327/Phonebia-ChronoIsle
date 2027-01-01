@@ -13,3 +13,6 @@ archipelago_25d
 layout_3d
 layout_25d
 expansion
+series
+detail_3d
+night_25d

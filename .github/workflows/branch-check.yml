@@ -80,7 +80,7 @@ jobs:
             xcrun simctl launch --terminate-running-process "$SIM_UDID" com.phonebia.isle --preview-screen "$screen" || true
             # 機器忙的時候 App 還沒畫出來就會拍到空白；檔案太小就多等一下重拍
             for try in 1 2 3 4; do
-              sleep $((try * 6))
+              sleep $((try * 10))
               xcrun simctl io "$SIM_UDID" screenshot "/tmp/$screen.png" || true
               [ -f "/tmp/$screen.png" ] || continue
               sips -Z 1300 -s format jpeg -s formatOptions 72 "/tmp/$screen.png" --out "build/screenshots/$screen.jpg" >/dev/null

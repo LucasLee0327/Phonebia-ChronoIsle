@@ -8,10 +8,12 @@ public struct IsleUnboxRevealView: View {
     @State private var raySpin = false
     private let instance: IsleBuildingInstance
     private let isNewDiscovery: Bool
+    private let completesSeries: Bool
 
-    public init(instance: IsleBuildingInstance, isNewDiscovery: Bool) {
+    public init(instance: IsleBuildingInstance, isNewDiscovery: Bool, completesSeries: Bool = false) {
         self.instance = instance
         self.isNewDiscovery = isNewDiscovery
+        self.completesSeries = completesSeries
     }
 
     public var body: some View {
@@ -35,12 +37,12 @@ public struct IsleUnboxRevealView: View {
                     .rotationEffect(.degrees(raySpin ? 360 : 0))
                     .opacity(isRevealed ? 1 : 0)
 
-                IsleMiniatureView(instance: giftStandIn, time: .day)
+                IsleMiniatureView(instance: giftStandIn, time: .day, large: true)
                     .frame(width: 190, height: 240)
                     .scaleEffect(isRevealed ? 1.5 : 1)
                     .opacity(isRevealed ? 0 : 1)
 
-                IsleMiniatureView(instance: instance, time: .day)
+                IsleMiniatureView(instance: instance, time: .day, large: true)
                     .frame(width: 230, height: 290)
                     .scaleEffect(isRevealed ? 1 : 0.3)
                     .opacity(isRevealed ? 1 : 0)
@@ -57,7 +59,8 @@ public struct IsleUnboxRevealView: View {
                     .font(IsleTheme.body(14))
                     .foregroundStyle(IsleTheme.mistSecondary)
                     .multilineTextAlignment(.center)
-                Text(instance.isInWarehouse ? "島上已滿，先收進倉庫了" : "已在島上落成")
+                seriesLine
+                Text(instance.isInWarehouse ? "島上沒有夠大的空地，先收進倉庫了" : "已在島上落成")
                     .font(IsleTheme.body(12, weight: .medium))
                     .foregroundStyle(IsleTheme.skyCyan)
             }
@@ -88,6 +91,24 @@ public struct IsleUnboxRevealView: View {
             withAnimation(.spring(response: 0.55, dampingFraction: 0.62)) { isRevealed = true }
             HapticAlarmEngine.shared.playSuccessPulse()
             withAnimation(.linear(duration: 40).repeatForever(autoreverses: false)) { raySpin = true }
+        }
+    }
+
+    @ViewBuilder
+    private var seriesLine: some View {
+        let series = instance.definition.series
+        if completesSeries {
+            VStack(spacing: 4) {
+                Label("「\(series.title)」全系列收齊！", systemImage: "checkmark.seal.fill")
+                    .font(IsleTheme.display(15, weight: .bold))
+                    .foregroundStyle(series.color)
+                Text("送你一塊新板塊，回首頁點「擴建」就能選。")
+                    .font(IsleTheme.body(12))
+                    .foregroundStyle(IsleTheme.foamIvory)
+            }
+            .padding(.vertical, 4)
+        } else {
+            IsleSeriesProgressLabel(series: series)
         }
     }
 
@@ -128,6 +149,21 @@ public struct IsleRarityBadge: View {
     }
 }
 
+/// 「浮世花見 5/12」。
+struct IsleSeriesProgressLabel: View {
+    let series: IsleSeries
+
+    var body: some View {
+        let keys = PhonebiaStore.shared.state.isleWorld.discoveredKeys
+        Label("\(series.title) \(series.discoveredCount(in: keys))/\(series.entries.count)", systemImage: series.symbolName)
+            .font(IsleTheme.display(12, weight: .semibold))
+            .foregroundStyle(series.color)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(series.color.opacity(0.16), in: Capsule())
+    }
+}
+
 /// 圖鑑單棟介紹：大圖、日夜切換與解鎖方式。未解鎖時只有剪影。
 public struct IsleBuildingDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -146,7 +182,8 @@ public struct IsleBuildingDetailSheet: View {
             ScrollView {
                 VStack(spacing: 18) {
                     ZStack(alignment: .bottomTrailing) {
-                        IsleMiniatureView(definition: definition, time: showsNight ? .night : .day, silhouette: !unlocked)
+                        IsleMiniatureView(definition: definition, time: showsNight ? .night : .day, silhouette: !unlocked, large: true)
+                            .padding(22)
                             .frame(maxWidth: .infinity)
                             .frame(height: 270)
                             .background(IsleMiniatureBackdrop(night: showsNight))
@@ -170,7 +207,10 @@ public struct IsleBuildingDetailSheet: View {
                     }
 
                     VStack(spacing: 8) {
-                        IsleRarityBadge(rarity: definition.rarity)
+                        HStack(spacing: 6) {
+                            IsleRarityBadge(rarity: definition.rarity)
+                            IsleSeriesProgressLabel(series: definition.series)
+                        }
                         Text(unlocked ? definition.name : "尚未發現")
                             .font(IsleTheme.display(24, weight: .bold))
                             .foregroundStyle(IsleTheme.foamIvory)
@@ -185,6 +225,7 @@ public struct IsleBuildingDetailSheet: View {
                     IsleCard {
                         VStack(alignment: .leading, spacing: 10) {
                             row("解鎖方式", definition.unlockHint, IsleTheme.skyCyan)
+                            row("佔地", definition.footprint.title, IsleTheme.foamIvory)
                             if unlocked {
                                 IsleRule()
                                 row("目前擁有", "\(owned.count) 棟", IsleTheme.foamIvory)

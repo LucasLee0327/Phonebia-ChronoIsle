@@ -11,7 +11,8 @@ public enum Isle3DBuildingFactory {
         let root = SCNNode()
         root.name = "building_\(instance.id.uuidString)"
 
-        let model = IsleBlueprints.model(for: instance, time: timeOfDay)
+        // 網格一律是沒轉向的樣子，方向交給場景轉節點；四個方向共用同一份
+        let model = IsleBlueprints.unturned(instance, time: timeOfDay)
         let key = IsleMiniatureCache.artKey(for: instance, time: timeOfDay)
         root.addChildNode(meshNode(model.fixed, cacheKey: key))
         for (index, part) in model.moving.enumerated() {
@@ -36,9 +37,11 @@ public enum Isle3DBuildingFactory {
     /// 同款建築共用網格；切換時段或搬家時不必重新產生頂點。
     private static let meshCache: NSCache<NSString, SCNNode> = {
         let cache = NSCache<NSString, SCNNode>()
-        cache.countLimit = 160
+        cache.countLimit = 260
         return cache
     }()
+
+    static func isCached(_ key: String) -> Bool { meshCache.object(forKey: key as NSString) != nil }
 
     /// 顏色集中在一張小色票貼圖，整個模型只依光澤分成少數幾組，25 棟同時在場也不會塞爆繪製指令。
     public static func meshNode(_ triangles: [IsleTriangle], cacheKey: String? = nil) -> SCNNode {
@@ -265,20 +268,36 @@ public enum Isle3DBuildingFactory {
     /// 裝飾節點用這個名字；點擊判定會略過，燈塔光束才不會攔走其他建築的點擊。
     static let decorationName = "decor"
 
+    private static func beamGradient(_ color: IslePaint, strength: CGFloat) -> UIImage {
+        let size = CGSize(width: 4, height: 64)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            for row in 0..<64 {
+                let k = strength * pow(1 - CGFloat(row) / 63, 1.4)
+                UIColor(red: CGFloat(color.r) * k, green: CGFloat(color.g) * k, blue: CGFloat(color.b) * k, alpha: 1).setFill()
+                context.fill(CGRect(x: 0, y: row, width: 4, height: 1))
+            }
+        }
+    }
+
     private static func beaconNode(at origin: V3, color: IslePaint, strength: CGFloat) -> SCNNode {
         let rig = SCNNode()
         rig.name = decorationName
         rig.position = SCNVector3(origin.x, origin.y, origin.z)
         let material = SCNMaterial()
         material.lightingModel = .constant
-        material.diffuse.contents = uiColor(color)
-        material.transparency = 0.15 * strength
+        // 疊加混色不看透明度，所以把強度直接乘進顏色；越遠越暗，末端才不會像一塊實心的板子
+        material.diffuse.contents = beamGradient(color, strength: 0.34 * strength)
         material.blendMode = .add
         material.writesToDepthBuffer = false
+        let hidden = SCNMaterial()
+        hidden.colorBufferWriteMask = []
+        hidden.writesToDepthBuffer = false
         for side in [Float(1), Float(-1)] {
             let beam = SCNCone(topRadius: 0.04, bottomRadius: 0.22, height: 1.3)
             beam.radialSegmentCount = 16
-            beam.materials = [material]
+            beam.materials = [material, hidden, hidden]
             let node = SCNNode(geometry: beam)
             node.position = SCNVector3(side * 0.72, 0, 0)
             node.eulerAngles = SCNVector3(0, 0, side * .pi / 2)

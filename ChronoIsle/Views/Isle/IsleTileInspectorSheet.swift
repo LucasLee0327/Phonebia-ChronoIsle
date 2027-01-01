@@ -15,6 +15,7 @@ public struct IsleTileInspectorSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var store = PhonebiaStore.shared
+    @State private var cannotTurn = false
     public let target: Target
     public let onStartMove: (UUID) -> Void
     public let onUnbox: (UUID) -> Void
@@ -72,7 +73,8 @@ public struct IsleTileInspectorSheet: View {
 
     @ViewBuilder
     private func buildingDetail(_ b: IsleBuildingInstance) -> some View {
-        IsleMiniatureView(instance: b, time: .day)
+        IsleMiniatureView(instance: b, time: .day, large: true)
+            .padding(14)
             .frame(maxWidth: .infinity)
             .frame(height: 190)
             .background(IsleMiniatureBackdrop())
@@ -125,6 +127,19 @@ public struct IsleTileInspectorSheet: View {
 
                     IsleRule()
 
+                    HStack {
+                        Text("系列")
+                            .foregroundStyle(IsleTheme.mistSecondary)
+                        Spacer()
+                        IsleSeriesProgressLabel(series: def.series)
+                    }
+                    HStack {
+                        Text("佔地")
+                            .foregroundStyle(IsleTheme.mistSecondary)
+                        Spacer()
+                        Text(def.footprint.title)
+                            .foregroundStyle(IsleTheme.foamIvory)
+                    }
                     HStack {
                         Text("座標位置")
                             .foregroundStyle(IsleTheme.mistSecondary)
@@ -182,7 +197,16 @@ public struct IsleTileInspectorSheet: View {
                     dismiss()
                     onStartMove(b.id)
                 } label: {
-                    Label("移動或對調", systemImage: "arrow.up.left.and.arrow.down.right")
+                    Label("移動", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(IsleSecondaryButtonStyle())
+
+                Button {
+                    HapticAlarmEngine.shared.playHardwareClick()
+                    cannotTurn = !store.rotateBuilding(id: b.id)
+                } label: {
+                    Label("旋轉", systemImage: "rotate.right")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(IsleSecondaryButtonStyle())
@@ -192,16 +216,24 @@ public struct IsleTileInspectorSheet: View {
                     _ = store.moveBuildingToWarehouse(id: b.id)
                     dismiss()
                 } label: {
-                    Label("收回倉庫", systemImage: "archivebox")
+                    Label("收起", systemImage: "archivebox")
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(IsleSecondaryButtonStyle())
+            }
+            if cannotTurn {
+                Text("旁邊太擠，轉不過去。先點「移動」換個寬一點的位置。")
+                    .font(IsleTheme.body(12))
+                    .foregroundStyle(IsleTheme.dawnAmber)
             }
         }
     }
 
     @ViewBuilder
     private func emptyTileView(_ tile: IsleTile) -> some View {
-        let warehouse = store.state.isleWorld.warehouseBuildings
+        let world = store.state.isleWorld
+        let stored = world.warehouseBuildings, taken = Set(world.occupancy.keys), ground = world.ground
+        let warehouse = stored.filter { IsleDropEngine.anchor(for: $0, covering: tile, avoiding: taken, on: ground) != nil }
         IsleCard {
             VStack(alignment: .leading, spacing: 6) {
                 Text("這裡還是一片草地")
@@ -213,12 +245,17 @@ public struct IsleTileInspectorSheet: View {
             }
         }
 
+        if stored.count > warehouse.count {
+            Text("倉庫裡另外 \(stored.count - warehouse.count) 棟比較大，這裡放不下。點「擺設」可以先挪出空間。")
+                .font(IsleTheme.body(12))
+                .foregroundStyle(IsleTheme.mistSecondary)
+        }
         if !warehouse.isEmpty {
             IsleSectionHeader("WAREHOUSE", title: "從倉庫擺放至此", trailing: "\(warehouse.count) 棟")
             ForEach(warehouse) { item in
                 Button {
                     HapticAlarmEngine.shared.playSuccessPulse()
-                    _ = store.moveBuilding(id: item.id, toX: tile.x, toY: tile.y)
+                    _ = store.placeBuilding(id: item.id, at: tile)
                     dismiss()
                 } label: {
                     HStack(spacing: 12) {
@@ -228,7 +265,7 @@ public struct IsleTileInspectorSheet: View {
                             Text(item.isGiftBox ? "🎁 待拆禮盒" : item.definition.name)
                                 .font(IsleTheme.display(15, weight: .semibold))
                                 .foregroundStyle(IsleTheme.foamIvory)
-                            Text(item.earnedReason)
+                            Text("\(item.footprint.title) · \(item.earnedReason)")
                                 .font(IsleTheme.body(12))
                                 .foregroundStyle(IsleTheme.mistSecondary)
                                 .lineLimit(1)

@@ -48,7 +48,9 @@ public struct IsleStage {
             result[selectedTile] = .selected
         }
         let highlighted = carryingID ?? selectedBuildingID
-        if let highlighted, let item = buildings.first(where: { $0.id == highlighted }) { result[item.tile] = .picked }
+        if let highlighted, let item = buildings.first(where: { $0.id == highlighted }) {
+            for cell in item.cells { result[cell] = .picked }
+        }
         return result
     }
 
@@ -82,15 +84,15 @@ struct IsleStageView: View {
     }
 }
 
-/// 選擇要看哪一座島，或看整個群島。只有一座島時不需要出現。
+/// 選擇要看哪一塊板塊，或看整座島。只有一塊時不需要出現。
 struct IsleFocusMenu: View {
     let world: IsleWorldState
     @Binding var focus: IsleFocus
 
     var body: some View {
         Menu {
-            Picker("看哪座島", selection: $focus) {
-                Label("群島全景", systemImage: "map").tag(IsleFocus.all)
+            Picker("看哪一塊", selection: $focus) {
+                Label("全島", systemImage: "map").tag(IsleFocus.all)
                 ForEach(world.plots) { plot in
                     Text("\(world.plotName(plot)) · \(world.buildings(on: plot).count) 棟").tag(IsleFocus.plot(plot))
                 }
@@ -99,12 +101,12 @@ struct IsleFocusMenu: View {
             Label(title, systemImage: "map")
                 .isleStageChip()
         }
-        .accessibilityLabel("切換島嶼，目前是\(title)")
+        .accessibilityLabel("切換板塊，目前是\(title)")
     }
 
     private var title: String {
         switch focus {
-        case .all: return "群島全景"
+        case .all: return "全島"
         case .plot(let plot): return world.plotName(plot)
         }
     }

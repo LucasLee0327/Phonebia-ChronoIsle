@@ -12,11 +12,14 @@ public struct IsleRarityOdds: Hashable, Sendable {
 public struct IsleUnboxReveal: Identifiable, Equatable {
     public let instance: IsleBuildingInstance
     public let isNewDiscovery: Bool
+    /// 這一箱剛好把整個系列收齊。
+    public let completesSeries: Bool
     public var id: UUID { instance.id }
 
-    public init(instance: IsleBuildingInstance, isNewDiscovery: Bool) {
+    public init(instance: IsleBuildingInstance, isNewDiscovery: Bool, completesSeries: Bool = false) {
         self.instance = instance
         self.isNewDiscovery = isNewDiscovery
+        self.completesSeries = completesSeries
     }
 }
 
@@ -80,26 +83,42 @@ public enum IsleDropEngine {
         !def.isConditionalEasterEgg || def.canDropRandomly || knownKeys.contains(def.key)
     }
 
-    /// 下一個自動落成的位置：先用最新開墾的島，並避開正前方、正後方已有建築的格子，
-    /// 新建築才不會一落成就被擋住。
-    public static func nextEmptyTile(in world: IsleWorldState) -> IsleTile? {
-        let occupied = Set(world.placedBuildings.map(\.tile))
+    /// 下一個自動落成的位置與方向：先用最新開墾的板塊，避開前後已有建築的格子，
+    /// 新建築才不會一落成就被擋住；旁邊剛好有路時，門口朝著路。
+    public static func nextSpot(for footprint: IsleFootprint, in world: IsleWorldState) -> (tile: IsleTile, turn: Int)? {
+        let ground = world.ground
+        let occupied = Set(world.placedBuildings.flatMap(\.cells))
         // 螢幕上會互相遮擋的相對位置與嚴重程度；正對角（同一直線上）最嚴重
         let shadows: [(Int, Int, Int)] = [(1, 1, 8), (1, 0, 4), (0, 1, 4), (2, 2, 2), (2, 1, 1), (1, 2, 1)]
-        func crowding(_ tile: IsleTile) -> Int {
-            shadows.reduce(0) { sum, shadow in
-                // 只看同一座島：島與島之間隔著海，不會互相擋
-                [IsleTile(tile.x + shadow.0, tile.y + shadow.1), IsleTile(tile.x - shadow.0, tile.y - shadow.1)]
-                    .reduce(sum) { $0 + ($1.plot == tile.plot && occupied.contains($1) ? shadow.2 : 0) }
+        func crowding(_ cells: [IsleTile]) -> Int {
+            var sum = 0
+            for cell in cells {
+                for shadow in shadows {
+                    if occupied.contains(IsleTile(cell.x + shadow.0, cell.y + shadow.1)) { sum += shadow.2 }
+                    if occupied.contains(IsleTile(cell.x - shadow.0, cell.y - shadow.1)) { sum += shadow.2 }
+                }
             }
+            return sum
+        }
+        func facesRoad(_ cells: [IsleTile], _ turn: Int) -> Bool {
+            let step = IsleTile(0, 1).turned(turn)
+            return cells.contains { ground.cell($0 + step)?.ground.isPath ?? false }
         }
         for land in world.lands.reversed() {
-            let open = land.tiles.filter { !occupied.contains($0) }
-            let ranked = open.map { tile in
-                (tile, crowding(tile), abs(tile.localX - 2) + abs(tile.localY - 2))
+            var best: (score: (Int, Int, Int), tile: IsleTile, turn: Int)?
+            for tile in land.tiles where !occupied.contains(tile) {
+                // 只用正面看得到的兩個方向
+                for turn in 0..<2 {
+                    let cells = footprint.cells(turn: turn).map { $0 + tile }
+                    guard ground.accepts(cells), occupied.isDisjoint(with: cells) else { continue }
+                    let score = (
+                        crowding(cells), facesRoad(cells, turn) ? 0 : 1,
+                        abs(tile.localX - 2) + abs(tile.localY - 2)
+                    )
+                    if best.map({ score < $0.score }) ?? true { best = (score, tile, turn) }
+                }
             }
-            // tiles 本身的順序固定，min 會取第一個最小值，結果永遠一致
-            if let best = ranked.min(by: { ($0.1, $0.2) < ($1.1, $1.2) }) { return best.0 }
+            if let best { return (best.tile, best.turn) }
         }
         return nil
     }
@@ -114,7 +133,8 @@ public enum IsleDropEngine {
         totalFocusMinutes: Int = 0,
         at date: Date,
         calendar: Calendar = .current,
-        randomRoll: Int? = nil
+        randomRoll: Int? = nil,
+        wishGranted: Bool? = nil
     ) -> IsleBuildingDefinition {
         let hour = calendar.component(.hour, from: date)
         let known = knownKeys(in: world)
@@ -155,12 +175,28 @@ public enum IsleDropEngine {
             randomPercent: randomRoll
         )
 
+        if let wish = world.wishSeries.flatMap(IsleSeries.init(rawValue:)), wishGranted ?? Bool.random(),
+           let def = wishedDefinition(from: wish, rarity: rolledRarity, known: known) {
+            return def
+        }
+
         let tierPool = IsleBuildingCatalog.allEntries.filter {
             $0.rarity == rolledRarity && isInRandomPool($0, knownKeys: known)
         }
         let undiscoveredTier = tierPool.filter { !known.contains($0.key) }
         let pool = undiscoveredTier.isEmpty ? (tierPool.isEmpty ? IsleBuildingCatalog.allEntries : tierPool) : undiscoveredTier
         return pool.randomElement() ?? IsleBuildingCatalog.allEntries[0]
+    }
+
+    /// 心願系列裡還沒蒐集到的一棟。抽到的稀有度在這個系列已經收齊時，往下找一級；
+    /// 抽到傳奇時不降級，改回一般抽選，保底才不會縮水。
+    static func wishedDefinition(from series: IsleSeries, rarity: BuildingRarity, known: Set<String>) -> IsleBuildingDefinition? {
+        let open = series.entries.filter { !known.contains($0.key) && isInRandomPool($0, knownKeys: known) }
+        if let hit = open.filter({ $0.rarity == rarity }).randomElement() { return hit }
+        guard rarity != .ed4Wonder else { return nil }
+        let lower = open.filter { $0.rarity.tierRank < rarity.tierRank }
+        guard let rank = lower.map(\.rarity.tierRank).max() else { return nil }
+        return lower.filter { $0.rarity.tierRank == rank }.randomElement()
     }
 
     @discardableResult
@@ -187,7 +223,7 @@ public enum IsleDropEngine {
             at: date,
             calendar: calendar
         )
-        let tile = nextEmptyTile(in: world)
+        let spot = nextSpot(for: def.footprint, in: world)
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let reasonText = trimmed.isEmpty
             ? "完成 \(focusMinutes) 分鐘專注開工"
@@ -195,13 +231,14 @@ public enum IsleDropEngine {
 
         let instance = IsleBuildingInstance(
             buildingKey: def.key,
-            gridX: tile?.x ?? 2,
-            gridY: tile?.y ?? 2,
+            gridX: spot?.tile.x ?? 2,
+            gridY: spot?.tile.y ?? 2,
             unlockedAt: date,
             earnedReason: reasonText,
             isGiftBox: true,
             isRuined: false,
-            isInWarehouse: tile == nil
+            isInWarehouse: spot == nil,
+            turn: spot?.turn ?? 0
         )
         world.buildings.append(instance)
         return instance
@@ -256,6 +293,20 @@ public enum IsleDropEngine {
         return world.buildings[idx]
     }
 
+    // MARK: - 擺放
+
+    /// 點了 `tile` 之後，基準格該放哪裡，整棟才會蓋住那一格又不碰到 `taken`。優先讓點的那格就是基準格。
+    static func anchor(
+        for item: IsleBuildingInstance, covering tile: IsleTile, avoiding taken: Set<IsleTile>, on ground: IsleGroundMap
+    ) -> IsleTile? {
+        let offsets = item.footprint.cells(turn: item.turn)
+        return offsets.map { tile - $0 }.first { anchor in
+            let cells = offsets.map { $0 + anchor }
+            return cells.allSatisfy { !taken.contains($0) } && ground.accepts(cells)
+        }
+    }
+
+    /// 放到剛好以 `(gx, gy)` 為基準格的空地；放不下就不動。
     @discardableResult
     public static func moveBuilding(
         id: UUID,
@@ -263,9 +314,10 @@ public enum IsleDropEngine {
         toY gy: Int,
         in world: inout IsleWorldState
     ) -> Bool {
-        let tile = IsleTile(gx, gy)
-        guard world.isLand(tile), let idx = world.buildings.firstIndex(where: { $0.id == id }) else { return false }
-        if let standing = world.building(at: tile), standing.id != id { return false }
+        guard let idx = world.buildings.firstIndex(where: { $0.id == id }) else { return false }
+        let tile = IsleTile(gx, gy), cells = world.buildings[idx].cells(at: tile, turn: world.buildings[idx].turn)
+        let occupancy = world.occupancy
+        guard world.ground.accepts(cells), cells.allSatisfy({ (occupancy[$0] ?? id) == id }) else { return false }
         world.buildings[idx].tile = tile
         world.buildings[idx].isInWarehouse = false
         return true
@@ -275,49 +327,122 @@ public enum IsleDropEngine {
         case placed
         /// 和島上另一棟對調。
         case swapped(UUID)
-        /// 從倉庫拿出來，換原本那棟進倉庫。
-        case replaced(UUID)
+        /// 佔地不同、沒辦法對調，或是從倉庫拿出來的：原本站在那裡的收進倉庫。
+        case replaced([UUID])
     }
 
-    /// 擺設模式的擺放：空地直接放；有建築就對調，從倉庫來的則把原本那棟換回倉庫。
+    /// 擺設模式的擺放：空地直接放；有一樣大的建築就對調；其他情況把擋到的收進倉庫。
+    /// `tile` 是點到的那一格，建築會自動挪到蓋得住它的位置。
     @discardableResult
     public static func place(id: UUID, at tile: IsleTile, in world: inout IsleWorldState) -> Placement? {
         guard let idx = world.buildings.firstIndex(where: { $0.id == id }) else { return nil }
-        guard let other = world.building(at: tile), other.id != id,
-              let otherIdx = world.buildings.firstIndex(where: { $0.id == other.id }) else {
-            return moveBuilding(id: id, toX: tile.x, toY: tile.y, in: &world) ? .placed : nil
+        let item = world.buildings[idx], ground = world.ground
+        var occupancy = world.occupancy
+        for cell in item.cells where occupancy[cell] == id { occupancy[cell] = nil }
+
+        if let anchor = anchor(for: item, covering: tile, avoiding: Set(occupancy.keys), on: ground) {
+            world.buildings[idx].tile = anchor
+            world.buildings[idx].isInWarehouse = false
+            return .placed
         }
-        let fromWarehouse = world.buildings[idx].isInWarehouse
-        if fromWarehouse {
-            world.buildings[otherIdx].isInWarehouse = true
-        } else {
-            world.buildings[otherIdx].tile = world.buildings[idx].tile
+        // 對調：佔地完全相同的兩棟直接互換位置
+        if !item.isInWarehouse, let otherID = occupancy[tile], let other = world.buildings.firstIndex(where: { $0.id == otherID }),
+           world.buildings[other].footprint == item.footprint {
+            let there = world.buildings[other]
+            world.buildings[idx].tile = there.tile
+            world.buildings[other].tile = item.tile
+            // 單格的各自保持方向；多格的要連方向一起換，才剛好填滿對方的位置
+            if item.footprint != .single {
+                world.buildings[idx].turn = there.turn
+                world.buildings[other].turn = item.turn
+            }
+            return .swapped(otherID)
         }
-        world.buildings[idx].tile = tile
+        guard let anchor = anchor(for: item, covering: tile, avoiding: [], on: ground) else { return nil }
+        let displaced = Set(item.cells(at: anchor, turn: item.turn).compactMap { occupancy[$0] })
+        for index in world.buildings.indices where displaced.contains(world.buildings[index].id) {
+            world.buildings[index].isInWarehouse = true
+        }
+        world.buildings[idx].tile = anchor
         world.buildings[idx].isInWarehouse = false
-        return fromWarehouse ? .replaced(other.id) : .swapped(other.id)
+        return .replaced(world.buildings.map(\.id).filter(displaced.contains))
     }
 
-    /// 重新安排一座島，讓每棟盡量不被擋住。
+    /// 轉 90 度。轉過去會碰到別棟或道路時，先試著挪一格，再不行就直接轉到下一個放得下的方向。
+    /// 轉 180 度佔的格子和原本一樣，所以除了直角形以外一定轉得動。
+    @discardableResult
+    public static func rotate(id: UUID, in world: inout IsleWorldState) -> Bool {
+        guard let idx = world.buildings.firstIndex(where: { $0.id == id }) else { return false }
+        let item = world.buildings[idx]
+        guard !item.isInWarehouse else {
+            world.buildings[idx].turn = (item.turn + 1) % 4
+            return true
+        }
+        let ground = world.ground, old = item.cells
+        let taken = Set(world.occupancy.filter { $0.value != id }.keys)
+        func middle(_ cells: [IsleTile]) -> (x: Double, y: Double) {
+            (Double(cells.reduce(0) { $0 + $1.x }) / Double(cells.count), Double(cells.reduce(0) { $0 + $1.y }) / Double(cells.count))
+        }
+        let center = middle(old)
+        for step in 1...3 {
+            let turn = (item.turn + step) % 4
+            // 新舊位置至少重疊一格，看起來才像原地轉身；離原本的中心越近越好
+            var spots: [(gap: Double, tile: IsleTile)] = []
+            for cell in old {
+                for offset in item.footprint.cells(turn: turn) {
+                    let tile = cell - offset, c = middle(item.cells(at: tile, turn: turn))
+                    let gap = (c.x - center.x) * (c.x - center.x) + (c.y - center.y) * (c.y - center.y)
+                    spots.append((gap, tile))
+                }
+            }
+            spots.sort { ($0.gap, $0.tile.y, $0.tile.x) < ($1.gap, $1.tile.y, $1.tile.x) }
+            for spot in spots {
+                let cells = item.cells(at: spot.tile, turn: turn)
+                guard ground.accepts(cells), taken.isDisjoint(with: cells) else { continue }
+                world.buildings[idx].tile = spot.tile
+                world.buildings[idx].turn = turn
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 重新安排一塊板塊，讓每棟盡量不被擋住。
     public static func tidy(_ plot: IslePlot, in world: inout IsleWorldState) {
         guard let land = world.lands.first(where: { $0.plot == plot }) else { return }
-        let spots = IsleSightline.arrangement(of: world.buildings(on: plot), on: land)
+        let spots = IsleSightline.arrangement(on: land, in: world)
         for index in world.buildings.indices {
             if let tile = spots[world.buildings[index].id] { world.buildings[index].tile = tile }
         }
     }
 
-    /// 平均分配到每座島，再逐島整理。只搬必要的棟數，倉庫不動。
+    /// 平均分配到每塊板塊，再逐塊整理。只搬必要的棟數，倉庫不動。
     public static func tidyAll(in world: inout IsleWorldState) {
-        while true {
-            let counts = world.lands.map { world.buildings(on: $0.plot).count }
-            // 島的大小不同，已經滿的島不能再收
-            let roomy = world.lands.indices.filter { counts[$0] < world.lands[$0].shape.capacity }
-            guard let from = world.lands.indices.max(by: { counts[$0] < counts[$1] }),
-                  let to = roomy.min(by: { counts[$0] < counts[$1] }), counts[from] - counts[to] > 1,
-                  let moving = world.buildings.lastIndex(where: { !$0.isInWarehouse && $0.tile.plot == world.lands[from].plot }),
-                  let spot = world.lands[to].tiles.first(where: { world.building(at: $0) == nil }) else { break }
-            world.buildings[moving].tile = spot
+        let ground = world.ground
+        for _ in 0..<(world.buildings.count * 2) {
+            var used: [IslePlot: Int] = [:]
+            for item in world.placedBuildings { used[item.tile.plot, default: 0] += item.footprint.size }
+            func fullness(_ land: IsleLand, _ extra: Int = 0) -> Double {
+                Double((used[land.plot] ?? 0) + extra) / Double(max(1, land.plate.capacity))
+            }
+            guard let from = world.lands.max(by: { fullness($0) < fullness($1) }),
+                  let to = world.lands.min(by: { fullness($0) < fullness($1) }), from.plot != to.plot else { break }
+            let taken = Set(world.occupancy.keys)
+            var moved = false
+            for index in world.buildings.indices.reversed() {
+                let item = world.buildings[index]
+                guard !item.isInWarehouse, item.tile.plot == from.plot,
+                      fullness(to, item.footprint.size) < fullness(from) - 0.02 else { continue }
+                let spot = to.tiles.first { tile in
+                    let cells = item.cells(at: tile, turn: item.turn)
+                    return ground.accepts(cells) && taken.isDisjoint(with: cells)
+                }
+                guard let spot else { continue }
+                world.buildings[index].tile = spot
+                moved = true
+                break
+            }
+            if !moved { break }
         }
         for plot in world.plots { tidy(plot, in: &world) }
     }
@@ -326,13 +451,14 @@ public enum IsleDropEngine {
     public struct Layout: Equatable, Sendable {
         struct Spot: Equatable, Sendable {
             let tile: IsleTile
+            let turn: Int
             let isInWarehouse: Bool
         }
         let spots: [UUID: Spot]
 
         public init(_ world: IsleWorldState) {
             spots = Dictionary(
-                world.buildings.map { ($0.id, Spot(tile: $0.tile, isInWarehouse: $0.isInWarehouse)) },
+                world.buildings.map { ($0.id, Spot(tile: $0.tile, turn: $0.turn, isInWarehouse: $0.isInWarehouse)) },
                 uniquingKeysWith: { first, _ in first }
             )
         }
@@ -348,16 +474,20 @@ public enum IsleDropEngine {
                 continue
             }
             world.buildings[index].tile = spot.tile
+            world.buildings[index].turn = spot.turn
             world.buildings[index].isInWarehouse = spot.isInWarehouse
-            if !spot.isInWarehouse { taken.insert(spot.tile) }
+            if !spot.isInWarehouse { taken.formUnion(world.buildings[index].cells) }
         }
-        for index in newcomers where !taken.insert(world.buildings[index].tile).inserted {
-            world.buildings[index].isInWarehouse = true
-            if let free = nextEmptyTile(in: world) {
-                world.buildings[index].tile = free
-                world.buildings[index].isInWarehouse = false
-                taken.insert(free)
+        for index in newcomers {
+            if !taken.isDisjoint(with: world.buildings[index].cells) {
+                world.buildings[index].isInWarehouse = true
+                if let free = nextSpot(for: world.buildings[index].footprint, in: world) {
+                    world.buildings[index].tile = free.tile
+                    world.buildings[index].turn = free.turn
+                    world.buildings[index].isInWarehouse = false
+                }
             }
+            if !world.buildings[index].isInWarehouse { taken.formUnion(world.buildings[index].cells) }
         }
     }
 
@@ -370,16 +500,16 @@ public enum IsleDropEngine {
 
     public static func seededShowcaseWorld(now: Date = Date()) -> IsleWorldState {
         let layout: [(Int, Int, String, String)] = [
-            (0, 0, "amber_observatory", "23:15 守住無破戒 · 45 分鐘"),
-            (2, 0, "sky_ferris_wheel", "週末兩場 45 分鐘 · 累計 3h"),
-            (4, 0, "harbor_lighthouse", "深夜對焦 35 分鐘落成"),
-            (1, 1, "sakura_cabin", "晨間無滑手機 20 分鐘落成"),
-            (3, 1, "floating_glass_library", "導流 Anki 學習達 5 次彩蛋"),
-            (2, 2, "golden_phone_monument", "連續 7 天零未修復廢墟鎮島"),
-            (0, 3, "windmill_mill", "下午閱讀專注 25 分鐘落成"),
-            (4, 3, "midnight_ramen_stall", "凌晨 01:20 守住限定彩蛋"),
-            (1, 4, "red_brick_bakery", "午間專注 15 分鐘快閃落成"),
-            (3, 4, "morning_onsen_inn", "清晨 07:10 第一場開工限定"),
+            (0, 0, "blossom_keep", "連續 7 天守住深夜時段"),
+            (3, 0, "sky_ferris_wheel", "週末兩場 45 分鐘 · 累計 3h"),
+            (4, 1, "harbor_lighthouse", "深夜對焦 35 分鐘落成"),
+            (2, 1, "golden_phone_monument", "連續 7 天零未修復廢墟鎮島"),
+            (2, 2, "country_station", "通勤路上專注 30 分鐘"),
+            (4, 2, "hot_air_balloon", "週六上午專注 60 分鐘"),
+            (3, 3, "sakura_cabin", "晨間無滑手機 20 分鐘落成"),
+            (0, 3, "cloud_ryokan", "清晨 07:10 第一場開工"),
+            (2, 4, "night_market", "完成期中報告 · 90 分鐘"),
+            (0, 5, "midnight_ramen_stall", "凌晨 01:20 守住限定彩蛋"),
         ]
         let items = layout.enumerated().map { idx, tuple in
             IsleBuildingInstance(

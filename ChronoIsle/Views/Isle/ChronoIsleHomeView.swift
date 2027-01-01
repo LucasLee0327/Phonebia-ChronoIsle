@@ -117,7 +117,7 @@ public struct ChronoIsleHomeView: View {
                     onUnbox: { id in pendingUnboxID = id }
                 )
             }
-            .sheet(item: $reveal) { IsleUnboxRevealView(instance: $0.instance, isNewDiscovery: $0.isNewDiscovery) }
+            .sheet(item: $reveal) { IsleUnboxRevealView(instance: $0.instance, isNewDiscovery: $0.isNewDiscovery, completesSeries: $0.completesSeries) }
             .alert("確定提前停工？", isPresented: $showStopEarlyAlert) {
                 Button("繼續施工", role: .cancel) {}
                 Button("提前停工並解鎖", role: .destructive) {
@@ -162,7 +162,7 @@ public struct ChronoIsleHomeView: View {
         let gifts = world.unopenedGifts.count
         let ruins = world.ruinedBuildings.count
         return HStack(spacing: 6) {
-            pillBadge("\(world.placedBuildings.count)/\(world.capacity) 棟", color: IsleTheme.islandMint)
+            pillBadge("\(world.placedBuildings.count) 棟 · \(world.usedTiles)/\(world.capacity) 格", color: IsleTheme.islandMint)
             if gifts > 0 {
                 pillBadge("🎁 待拆 \(gifts)", color: IsleTheme.dawnAmber)
             }
@@ -306,7 +306,7 @@ public struct ChronoIsleHomeView: View {
         withAnimation(.snappy(duration: 0.3)) { router.isHomePanelOpen = open }
     }
 
-    /// 面板上方：切換島嶼、擺設、擴建。
+    /// 面板上方：切換板塊、擺設、擴建。
     private var stageControls: some View {
         let world = store.state.isleWorld
         return HStack(spacing: 8) {

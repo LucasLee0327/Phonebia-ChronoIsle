@@ -8,9 +8,11 @@ public enum Isle25DBuildingFactory {
         case floating(base: UIImage, top: UIImage, height: CGFloat, seconds: Double)
     }
 
+    /// `front` 是直角形建築靠前的那一段，只有圖、沒有煙和光束。
     public static func makeNode(
         for instance: IsleBuildingInstance,
-        timeOfDay: ResolvedTimeOfDay
+        timeOfDay: ResolvedTimeOfDay,
+        front: Bool = false
     ) -> SKNode {
         let root = SKNode()
         root.name = "building_\(instance.id.uuidString)"
@@ -18,19 +20,20 @@ public enum Isle25DBuildingFactory {
         root.addChild(art)
 
         if IsleMiniatureCache.shared.cachedStill(for: instance, time: timeOfDay) != nil,
-           let ready = loadArt(instance, timeOfDay) {
-            show(ready, in: art)
-            playLoop(in: art, instance: instance, timeOfDay: timeOfDay)
+           let ready = loadArt(instance, timeOfDay, front: front) {
+            show(ready, in: art, instance: instance)
+            playLoop(in: art, instance: instance, timeOfDay: timeOfDay, front: front)
         } else {
             art.alpha = 0
             Task { @MainActor [weak art] in
-                let loaded = await Task.detached(priority: .userInitiated) { loadArt(instance, timeOfDay) }.value
+                let loaded = await Task.detached(priority: .userInitiated) { loadArt(instance, timeOfDay, front: front) }.value
                 guard let art, let loaded else { return }
-                show(loaded, in: art)
+                show(loaded, in: art, instance: instance)
                 start(.fadeIn(withDuration: 0.18), on: art)
-                playLoop(in: art, instance: instance, timeOfDay: timeOfDay)
+                playLoop(in: art, instance: instance, timeOfDay: timeOfDay, front: front)
             }
         }
+        guard !front else { return root }
 
         let model = IsleBlueprints.model(for: instance, time: timeOfDay)
         for outlet in model.smoke {
@@ -47,33 +50,33 @@ public enum Isle25DBuildingFactory {
         node.run(action)
     }
 
-    private static func loadArt(_ instance: IsleBuildingInstance, _ time: ResolvedTimeOfDay) -> Art? {
+    private static func loadArt(_ instance: IsleBuildingInstance, _ time: ResolvedTimeOfDay, front: Bool) -> Art? {
         // 完整圖一定要算：點擊遮罩與圖鑑縮圖都靠它
-        guard let still = IsleMiniatureCache.shared.still(for: instance, time: time) else { return nil }
+        guard let still = IsleMiniatureCache.shared.still(for: instance, time: time, front: front) else { return nil }
         if let layers = IsleMiniatureCache.shared.bobLayers(for: instance, time: time) {
             return .floating(base: layers.base, top: layers.floating, height: layers.height, seconds: layers.seconds)
         }
         return .still(still)
     }
 
-    private static func fullFrameSprite(_ image: UIImage) -> SKSpriteNode {
-        let frame = IsleMiniatureRenderer.Frame.building
+    private static func fullFrameSprite(_ image: UIImage, _ instance: IsleBuildingInstance) -> SKSpriteNode {
+        let frame = IsleMiniatureCache.frame(for: instance)
         let sprite = SKSpriteNode(
             texture: SKTexture(image: image),
             size: CGSize(width: CGFloat(frame.width), height: CGFloat(frame.height))
         )
-        // 錨點對到模型原點（地塊中心）
-        sprite.anchorPoint = CGPoint(x: 0.5, y: CGFloat(frame.below / frame.height))
+        // 錨點對到模型原點（基準格中心）
+        sprite.anchorPoint = CGPoint(x: CGFloat(frame.left / frame.width), y: CGFloat(frame.below / frame.height))
         return sprite
     }
 
-    private static func show(_ art: Art, in root: SKNode) {
+    private static func show(_ art: Art, in root: SKNode, instance: IsleBuildingInstance) {
         switch art {
         case .still(let image):
-            root.addChild(fullFrameSprite(image))
+            root.addChild(fullFrameSprite(image, instance))
         case .floating(let base, let top, let height, let seconds):
-            root.addChild(fullFrameSprite(base))
-            let sprite = fullFrameSprite(top)
+            root.addChild(fullFrameSprite(base, instance))
+            let sprite = fullFrameSprite(top, instance)
             sprite.zPosition = 0.1
             let up = SKAction.moveBy(x: 0, y: height, duration: seconds / 2)
             up.timingMode = .easeInEaseOut
@@ -85,17 +88,17 @@ public enum Isle25DBuildingFactory {
     }
 
     /// 會轉動的零件需要逐格繪製，算好後換掉靜態圖。
-    private static func playLoop(in root: SKNode, instance: IsleBuildingInstance, timeOfDay: ResolvedTimeOfDay) {
+    private static func playLoop(in root: SKNode, instance: IsleBuildingInstance, timeOfDay: ResolvedTimeOfDay, front: Bool) {
         Task { @MainActor [weak root] in
             let loaded = await Task.detached(priority: .utility) {
-                IsleMiniatureCache.shared.loop(for: instance, time: timeOfDay)
+                IsleMiniatureCache.shared.loop(for: instance, time: timeOfDay, front: front)
             }.value
             guard let root, let loop = loaded else { return }
-            let frame = IsleMiniatureRenderer.Frame.building
+            let frame = IsleMiniatureCache.frame(for: instance)
             let textures = loop.textures
             let sprite = SKSpriteNode(texture: textures[0], size: loop.rect.size)
             sprite.anchorPoint = CGPoint(
-                x: (CGFloat(frame.halfWidth) - loop.rect.minX) / loop.rect.width,
+                x: (CGFloat(frame.left) - loop.rect.minX) / loop.rect.width,
                 y: (loop.rect.maxY - CGFloat(frame.above)) / loop.rect.height
             )
             root.removeAllChildren()
