@@ -28,6 +28,8 @@ public struct IsleLayoutEditorView: View {
     @State private var hidden: [IsleBuildingInstance] = []
     @State private var history: [IsleDropEngine.Layout] = []
     @State private var note: String?
+    /// 剛放好的那棟；放完還想轉個方向時，不用再點一次。
+    @State private var lastPlacedID: UUID?
     @State private var isTidying = false
     private let time: ResolvedTimeOfDay
 
@@ -102,7 +104,7 @@ public struct IsleLayoutEditorView: View {
                 if case .plot(let plot) = focus {
                     Button("只整理\(world.plotName(plot))") { tidy(plot) }
                 }
-                Button("整理全部，平均分到每座島") { tidy(nil) }
+                Button("整理全部，平均分到每塊板塊") { tidy(nil) }
             } label: { label }
                 .disabled(isTidying)
         } else {
@@ -120,38 +122,63 @@ public struct IsleLayoutEditorView: View {
                 Text("要把「\(Self.name(carried))」放哪裡？")
                     .font(IsleTheme.display(15, weight: .bold))
                     .foregroundStyle(IsleTheme.foamIvory)
-                Text("綠色的格子看得清楚，紅色的會互相擋住。點有建築的格子可以交換。")
+                Text("佔地 \(carried.footprint.title)。綠色的格子看得清楚，紅色的會互相擋住；點有建築的格子可以交換。")
                     .font(IsleTheme.body(12))
                     .foregroundStyle(IsleTheme.mistSecondary)
+                if let note {
+                    Text(note)
+                        .font(IsleTheme.body(12, weight: .medium))
+                        .foregroundStyle(IsleTheme.dawnAmber)
+                }
                 HStack(spacing: 10) {
                     Button("取消") { putDown() }
                         .buttonStyle(IsleSecondaryButtonStyle())
+                    rotateButton(carried.id)
                     if !carried.isInWarehouse {
                         Button {
                             putAway(carried)
                         } label: {
-                            Label("收回倉庫", systemImage: "archivebox")
+                            Label("收起", systemImage: "archivebox")
                         }
                         .buttonStyle(IsleSecondaryButtonStyle())
                     }
                 }
             }
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                if hidden.isEmpty {
-                    Label("每棟建築都看得清楚", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(IsleTheme.islandMint)
-                } else {
-                    Label("\(hidden.count) 棟不容易看到：\(hiddenNames)", systemImage: "eye.slash.fill")
-                        .foregroundStyle(IsleTheme.dawnAmber)
-                        .lineLimit(2)
+            HStack(alignment: .center, spacing: 10) {
+                idleText
+                if let lastPlacedID, world.buildings.contains(where: { $0.id == lastPlacedID }) {
+                    Spacer(minLength: 0)
+                    rotateButton(lastPlacedID).fixedSize()
                 }
-                Text(note ?? "點一棟建築來搬動，或從倉庫挑一棟上場。")
-                    .font(IsleTheme.body(12))
-                    .foregroundStyle(IsleTheme.mistSecondary)
             }
-            .font(IsleTheme.display(14, weight: .bold))
         }
+    }
+
+    private func rotateButton(_ id: UUID) -> some View {
+        Button { rotate(id) } label: {
+            Label("旋轉", systemImage: "rotate.right")
+        }
+        .buttonStyle(IsleSecondaryButtonStyle())
+        .disabled(isTidying)
+        .accessibilityHint("轉 90 度")
+    }
+
+    private var idleText: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if hidden.isEmpty {
+                Label("每棟建築都看得清楚", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(IsleTheme.islandMint)
+            } else {
+                Label("\(hidden.count) 棟不容易看到：\(hiddenNames)", systemImage: "eye.slash.fill")
+                    .foregroundStyle(IsleTheme.dawnAmber)
+                    .lineLimit(2)
+            }
+            Text(note ?? "點一棟建築來搬動，或從倉庫挑一棟上場。")
+                .font(IsleTheme.body(12))
+                .foregroundStyle(IsleTheme.mistSecondary)
+        }
+        .font(IsleTheme.display(14, weight: .bold))
     }
 
     private var hiddenNames: String {
@@ -220,6 +247,7 @@ public struct IsleLayoutEditorView: View {
         HapticAlarmEngine.shared.playHardwareClick()
         hints = [:]
         note = nil
+        lastPlacedID = nil
         carryingID = id
     }
 
@@ -233,20 +261,38 @@ public struct IsleLayoutEditorView: View {
             note = "先點一棟建築，或從下方倉庫挑一棟。"
             return
         }
-        if !carried.isInWarehouse, carried.tile == tile {
+        if !carried.isInWarehouse, carried.cells.contains(tile) {
             putDown()
+            lastPlacedID = carried.id
             return
         }
         let before = IsleDropEngine.Layout(world)
-        guard let result = store.placeBuilding(id: carried.id, at: tile) else { return }
+        guard let result = store.placeBuilding(id: carried.id, at: tile) else {
+            HapticAlarmEngine.shared.playHardwareClick()
+            note = "這裡放不下 \(carried.footprint.title)，換個寬一點的位置或轉個方向。"
+            return
+        }
         HapticAlarmEngine.shared.playSuccessPulse()
         remember(before)
         carryingID = nil
+        lastPlacedID = carried.id
         switch result {
         case .placed: note = "已放到\(world.placeName(tile))。"
         case .swapped(let id): note = "已和「\(name(of: id))」交換位置。"
-        case .replaced(let id): note = "「\(name(of: id))」已收進倉庫。"
+        case .replaced(let ids): note = "「\(ids.map(name(of:)).joined(separator: "、"))」先收進倉庫了，點左上角可以復原。"
         }
+    }
+
+    private func rotate(_ id: UUID) {
+        let before = IsleDropEngine.Layout(world)
+        guard store.rotateBuilding(id: id) else {
+            HapticAlarmEngine.shared.playHardwareClick()
+            note = "旁邊太擠，轉不過去。"
+            return
+        }
+        HapticAlarmEngine.shared.playHardwareClick()
+        note = nil
+        remember(before)
     }
 
     private func name(of id: UUID) -> String {
@@ -269,14 +315,16 @@ public struct IsleLayoutEditorView: View {
         guard let last = history.popLast() else { return }
         HapticAlarmEngine.shared.playHardwareClick()
         carryingID = nil
+        lastPlacedID = nil
         store.applyLayout(last)
         note = "已復原上一步。"
     }
 
-    /// `plot` 為 nil 時整理整個群島。計算放在背景，不卡住畫面。
+    /// `plot` 為 nil 時整理整座島。計算放在背景，不卡住畫面。
     private func tidy(_ plot: IslePlot?) {
         HapticAlarmEngine.shared.playHardwareClick()
         carryingID = nil
+        lastPlacedID = nil
         isTidying = true
         let snapshot = world
         Task {
@@ -300,7 +348,7 @@ public struct IsleLayoutEditorView: View {
     private func analyze() async {
         let snapshot = world, item = carried
         let result = await Task.detached(priority: .userInitiated) {
-            (IsleSightline.hidden(in: snapshot.placedBuildings), item.map { IsleSightline.hints(for: $0, in: snapshot) } ?? [:])
+            (IsleSightline.hidden(in: snapshot), item.map { IsleSightline.hints(for: $0, in: snapshot) } ?? [:])
         }.value
         // 期間又動了別棟：這次結果作廢，新的 task 會接手
         guard !Task.isCancelled else { return }

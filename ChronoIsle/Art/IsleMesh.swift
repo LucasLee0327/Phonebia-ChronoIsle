@@ -43,6 +43,15 @@ public struct IslePaint: Hashable, Sendable {
         return copy
     }
 
+    /// 兩色各半混合，保留自己的質感。
+    public func mixed(_ other: IslePaint, _ amount: Float = 0.5) -> IslePaint {
+        var paint = self
+        paint.r += (other.r - r) * amount
+        paint.g += (other.g - g) * amount
+        paint.b += (other.b - b) * amount
+        return paint
+    }
+
     public func faded(_ newAlpha: Float) -> IslePaint {
         var copy = self
         copy.alpha = newAlpha
@@ -89,6 +98,8 @@ public struct IsleMovingPart: Sendable {
     public var motion: IsleMotion
     /// 頂點座標相對於 `pivot`。
     public var triangles: [IsleTriangle]
+    /// 建築轉向後，零件連同轉軸一起轉了多少（弧度）。
+    public var yaw: Float = 0
 }
 
 public struct IsleModel: Sendable {
@@ -123,24 +134,41 @@ public struct IsleModel: Sendable {
     public func triangles(phase: Float = 0) -> [IsleTriangle] {
         var all = fixed
         for part in moving {
-            let transform: IsleTransform
+            var transform: IsleTransform
             switch part.motion {
             case .spinY(let symmetry):
-                transform = IsleTransform(offset: part.pivot, yaw: 2 * .pi / Float(max(1, symmetry)) * phase)
+                transform = IsleTransform(yaw: 2 * .pi / Float(max(1, symmetry)) * phase)
             case .spinZ(let symmetry):
-                transform = IsleTransform(offset: part.pivot, roll: 2 * .pi / Float(max(1, symmetry)) * phase)
+                transform = IsleTransform(roll: 2 * .pi / Float(max(1, symmetry)) * phase)
             case .bob(let height):
                 let lift = height * 0.5 * (1 - cos(2 * .pi * phase))
-                transform = IsleTransform(offset: part.pivot + V3(0, lift, 0))
+                transform = IsleTransform(offset: V3(0, lift, 0))
             case .sway(let angle):
-                transform = IsleTransform(offset: part.pivot, yaw: -angle * cos(2 * .pi * phase))
+                transform = IsleTransform(yaw: -angle * cos(2 * .pi * phase))
             case .orbitZ(let radius, let start, let symmetry):
                 let a = start + 2 * .pi / Float(max(1, symmetry)) * phase
-                transform = IsleTransform(offset: part.pivot + V3(cos(a), sin(a), 0) * radius)
+                transform = IsleTransform(offset: V3(cos(a), sin(a), 0) * radius)
             }
-            all.append(contentsOf: part.triangles.map(transform.apply))
+            let whole = IsleTransform(offset: part.pivot, yaw: part.yaw)
+            all.append(contentsOf: part.triangles.map { whole.apply(transform.apply($0)) })
         }
         return all
+    }
+
+    /// 以基準格為軸，轉 `turn` 個 90 度。
+    public func turned(_ turn: Int) -> IsleModel {
+        let quarter = ((turn % 4) + 4) % 4
+        guard quarter != 0 else { return self }
+        let spin = IsleTransform(yaw: Float(quarter) * .pi / 2)
+        var out = self
+        out.fixed = fixed.map(spin.apply)
+        for i in out.moving.indices {
+            out.moving[i].pivot = spin.point(moving[i].pivot)
+            out.moving[i].yaw += Float(quarter) * .pi / 2
+        }
+        out.smoke = smoke.map(spin.point)
+        out.beacon = beacon.map(spin.point)
+        return out
     }
 }
 
@@ -189,12 +217,14 @@ public final class IsleSculptor {
     public private(set) var model = IsleModel()
     private var stack: [IsleTransform] = []
     private var movingIndex: Int?
+    /// 多格建築的模型以佔地中心為原點來雕，輸出時再平移到基準格。
+    private let origin: V3
 
-    public init() {}
+    public init(origin: V3 = .zero) { self.origin = origin }
 
     public func setLoop(_ seconds: Double) { model.loopSeconds = seconds }
-    public func smoke(_ x: Float, _ y: Float, _ z: Float) { model.smoke.append(V3(x, y, z)) }
-    public func beacon(_ x: Float, _ y: Float, _ z: Float) { model.beacon = V3(x, y, z) }
+    public func smoke(_ x: Float, _ y: Float, _ z: Float) { model.smoke.append(V3(x, y, z) + origin) }
+    public func beacon(_ x: Float, _ y: Float, _ z: Float) { model.beacon = V3(x, y, z) + origin }
 
     /// 在區域座標中雕刻。
     public func at(
@@ -209,7 +239,7 @@ public final class IsleSculptor {
 
     /// 會動的群組；內部座標以 pivot 為原點。不可巢狀，也不可放在 `at` 裡面。
     public func moving(_ motion: IsleMotion, _ x: Float, _ y: Float, _ z: Float, _ body: () -> Void) {
-        model.moving.append(IsleMovingPart(pivot: V3(x, y, z), motion: motion, triangles: []))
+        model.moving.append(IsleMovingPart(pivot: V3(x, y, z) + origin, motion: motion, triangles: []))
         movingIndex = model.moving.count - 1
         body()
         movingIndex = nil
@@ -217,13 +247,14 @@ public final class IsleSculptor {
 
     // MARK: - Primitives
 
-    private func emit(_ t: IsleTriangle) {
+    func emit(_ t: IsleTriangle) {
         var out = t
         for transform in stack.reversed() { out = transform.apply(out) }
         if let movingIndex {
             model.moving[movingIndex].triangles.append(out)
         } else {
-            model.fixed.append(out)
+            let shift = IsleTransform(offset: origin)
+            model.fixed.append(origin == .zero ? out : shift.apply(out))
         }
     }
 

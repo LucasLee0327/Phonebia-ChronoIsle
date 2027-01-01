@@ -1357,15 +1357,20 @@ public final class PhonebiaStore {
     public func unboxForReveal(id: UUID) -> IsleUnboxReveal? {
         let known = state.isleWorld.discoveredKeys
         guard let unboxed = unboxGift(id: id) else { return nil }
-        return IsleUnboxReveal(instance: unboxed, isNewDiscovery: !known.contains(unboxed.buildingKey))
+        let isNew = !known.contains(unboxed.buildingKey)
+        return IsleUnboxReveal(
+            instance: unboxed, isNewDiscovery: isNew,
+            completesSeries: isNew && unboxed.definition.series.isComplete(in: state.isleWorld.discoveredKeys)
+        )
     }
 
     /// 把倉庫裡的建築放到第一個空位；島滿時回傳 false。
     @discardableResult
     public func placeFromWarehouse(id: UUID) -> Bool {
-        guard state.isleWorld.warehouseBuildings.contains(where: { $0.id == id }),
-              let tile = IsleDropEngine.nextEmptyTile(in: state.isleWorld) else { return false }
-        return moveBuilding(id: id, toX: tile.x, toY: tile.y)
+        guard let index = state.isleWorld.buildings.firstIndex(where: { $0.id == id && $0.isInWarehouse }),
+              let spot = IsleDropEngine.nextSpot(for: state.isleWorld.buildings[index].footprint, in: state.isleWorld) else { return false }
+        state.isleWorld.buildings[index].turn = spot.turn
+        return moveBuilding(id: id, toX: spot.tile.x, toY: spot.tile.y)
     }
 
     /// 只在空島時載入示範建築，而且不碰歷史紀錄，避免假資料混進使用者的統計。
@@ -1393,7 +1398,7 @@ public final class PhonebiaStore {
         return ok
     }
 
-    /// 擺設模式：放到空地、對調，或從倉庫換上場。
+    /// 擺設模式：放到空地、對調，或把擋到的換下來。
     @discardableResult
     public func placeBuilding(id: UUID, at tile: IsleTile) -> IsleDropEngine.Placement? {
         let result = IsleDropEngine.place(id: id, at: tile, in: &state.isleWorld)
@@ -1408,24 +1413,46 @@ public final class PhonebiaStore {
     }
 
     @discardableResult
-    public func expandIsland(at slot: IslePlot, shape: IsleShape) -> Bool {
-        let ok = IsleExpansion.expand(&state.isleWorld, at: slot, shape: shape)
+    public func rotateBuilding(id: UUID) -> Bool {
+        let ok = IsleDropEngine.rotate(id: id, in: &state.isleWorld)
         if ok { save() }
         return ok
     }
 
-    /// 截圖用：三座島、部分建築還在倉庫。
+    /// 心願系列；nil 表示不指定。
+    public func setWishSeries(_ series: IsleSeries?) {
+        state.isleWorld.wishSeries = series?.rawValue
+        save()
+    }
+
+    @discardableResult
+    public func expandIsland(at slot: IslePlot, plate: IslePlate, turn: Int = 0) -> Bool {
+        let ok = IsleExpansion.expand(&state.isleWorld, at: slot, plate: plate, turn: turn)
+        if ok { save() }
+        return ok
+    }
+
+    /// 截圖用：七塊相連的板塊、每個系列都有幾棟，部分建築還在倉庫。
     public func loadArchipelagoForCIScreenshot(now: Date = Date()) {
         var world = IsleDropEngine.seededShowcaseWorld(now: now)
-        world.lands = [.home, IsleLand(IslePlot(1, 0), .heart), IsleLand(IslePlot(0, 1), .crescent), IsleLand(IslePlot(0, -1), .atoll)]
-        for (index, def) in IsleBuildingCatalog.allEntries.enumerated() where !world.discoveredKeys.contains(def.key) {
-            let tile = index % 5 == 0 ? nil : IsleDropEngine.nextEmptyTile(in: world)
+        world.lands = [
+            .home, IsleLand(IslePlot(1, 0), .sakuraLane), IsleLand(IslePlot(0, 1), .brook), IsleLand(IslePlot(0, -1), .lavenderHill),
+            IsleLand(IslePlot(-1, 0), .snowfield), IsleLand(IslePlot(1, 1), .terraces), IsleLand(IslePlot(1, -1), .crescentBay),
+        ]
+        world.offerSeed = 7
+        // 每個系列各挑幾棟，畫面才看得出變化
+        let pool = (0..<IsleSeries.size).flatMap { rank in IsleSeries.allCases.compactMap { $0.entries.dropFirst(rank).first } }
+        for (index, def) in pool.enumerated() where index < 96 && !world.discoveredKeys.contains(def.key) {
+            let spot = index % 9 == 0 ? nil : IsleDropEngine.nextSpot(for: def.footprint, in: world)
             world.buildings.append(IsleBuildingInstance(
-                buildingKey: def.key, gridX: tile?.x ?? 0, gridY: tile?.y ?? 0, unlockedAt: now, isInWarehouse: tile == nil
+                buildingKey: def.key, gridX: spot?.tile.x ?? 0, gridY: spot?.tile.y ?? 0, unlockedAt: now,
+                isInWarehouse: spot == nil, turn: spot?.turn ?? 0
             ))
             world.discoveredKeys.insert(def.key)
         }
-        world.totalGiftsUnboxed = 84
+        world.discoveredKeys.formUnion(IsleSeries.hanami.entries.map(\.key))
+        world.wishSeries = IsleSeries.yukemuri.rawValue
+        world.totalGiftsUnboxed = 104
         state.isleWorld = world
     }
 

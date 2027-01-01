@@ -11,7 +11,8 @@ public enum Isle3DBuildingFactory {
         let root = SCNNode()
         root.name = "building_\(instance.id.uuidString)"
 
-        let model = IsleBlueprints.model(for: instance, time: timeOfDay)
+        // 網格一律是沒轉向的樣子，方向交給場景轉節點；四個方向共用同一份
+        let model = IsleBlueprints.unturned(instance, time: timeOfDay)
         let key = IsleMiniatureCache.artKey(for: instance, time: timeOfDay)
         root.addChildNode(meshNode(model.fixed, cacheKey: key))
         for (index, part) in model.moving.enumerated() {
@@ -36,9 +37,11 @@ public enum Isle3DBuildingFactory {
     /// 同款建築共用網格；切換時段或搬家時不必重新產生頂點。
     private static let meshCache: NSCache<NSString, SCNNode> = {
         let cache = NSCache<NSString, SCNNode>()
-        cache.countLimit = 160
+        cache.countLimit = 260
         return cache
     }()
+
+    static func isCached(_ key: String) -> Bool { meshCache.object(forKey: key as NSString) != nil }
 
     /// 顏色集中在一張小色票貼圖，整個模型只依光澤分成少數幾組，25 棟同時在場也不會塞爆繪製指令。
     public static func meshNode(_ triangles: [IsleTriangle], cacheKey: String? = nil) -> SCNNode {

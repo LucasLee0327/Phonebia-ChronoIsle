@@ -16,23 +16,19 @@ final class IsleWorldTests: XCTestCase {
         }
     }
 
-    func testSpiralPlacementAndWarehouseOverflow() {
+    func testGiftsFillTheIslandThenOverflowToWarehouse() {
         var world = IsleWorldState()
-        for i in 0..<25 {
-            let g = IsleDropEngine.spawnGiftBox(
+        for i in 0..<60 {
+            IsleDropEngine.spawnGiftBox(
                 into: &world, title: "工程 \(i)", focusMinutes: 25,
                 streakDays: 1, studyRedirectCount: 0, totalCompletedSessions: i, todaySessionCount: 1
             )
-            XCTAssertFalse(g.isInWarehouse)
         }
-        XCTAssertEqual(world.placedBuildings.count, 25)
-        XCTAssertNil(IsleDropEngine.nextEmptyTile(in: world))
-
-        let overflow = IsleDropEngine.spawnGiftBox(
-            into: &world, title: "超額", focusMinutes: 25,
-            streakDays: 1, studyRedirectCount: 0, totalCompletedSessions: 26, todaySessionCount: 2
-        )
-        XCTAssertTrue(overflow.isInWarehouse)
+        XCTAssertEqual(world.buildings.count, 60)
+        XCTAssertGreaterThan(world.usedTiles, world.capacity - 4, "剩下的零星空格放不下才進倉庫")
+        XCTAssertFalse(world.warehouseBuildings.isEmpty)
+        let cells = world.placedBuildings.flatMap(\.cells)
+        XCTAssertEqual(Set(cells).count, cells.count)
     }
 
     func testRarityPityGuarantee() {
@@ -68,8 +64,8 @@ final class IsleWorldTests: XCTestCase {
 
         // Move fails onto occupied tile
         XCTAssertFalse(IsleDropEngine.moveBuilding(id: ruined!.id, toX: 2, toY: 2, in: &world))
-        // Move succeeds onto empty tile (0, 1)
-        XCTAssertTrue(IsleDropEngine.moveBuilding(id: ruined!.id, toX: 0, toY: 1, in: &world))
+        // Move succeeds onto empty tile (1, 2)
+        XCTAssertTrue(IsleDropEngine.moveBuilding(id: ruined!.id, toX: 1, toY: 2, in: &world))
 
         let repaired = IsleDropEngine.repairBuilding(id: ruined!.id, in: &world)
         XCTAssertNotNil(repaired)

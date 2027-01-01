@@ -3,15 +3,29 @@ import Foundation
 /// 每一種建築造型只在這裡雕一次，3D 浮空島與 2.5D 海島共用同一份藍圖。
 public enum IsleBlueprints {
     public static func model(for instance: IsleBuildingInstance, time: ResolvedTimeOfDay) -> IsleModel {
-        if instance.isGiftBox { return giftBox(time: time) }
+        unturned(instance, time: time).turned(instance.turn)
+    }
+
+    /// 還沒轉向的模型；3D 把整個節點轉過去就好，四個方向共用同一份網格。
+    static func unturned(_ instance: IsleBuildingInstance, time: ResolvedTimeOfDay) -> IsleModel {
+        if instance.isGiftBox { return giftBox(instance.footprint, time: time) }
         if instance.isRuined { return ruins(of: instance.definition, time: time) }
         return model(for: instance.definition, time: time)
     }
 
     public static func model(for def: IsleBuildingDefinition, time: ResolvedTimeOfDay) -> IsleModel {
-        let s = IsleSculptor()
+        sculpted(def, time).withoutFlicker()
+    }
+
+    private static func sculpted(_ def: IsleBuildingDefinition, _ time: ResolvedTimeOfDay) -> IsleModel {
         let c = Palette(def: def, time: time)
-        switch def.archetype {
+        if let art = IsleSeriesArt.byKey[def.key] {
+            let s = IsleSculptor(origin: def.footprint.center)
+            art.sculpt(s, c)
+            return s.model
+        }
+        let s = IsleSculptor()
+        switch def.archetype ?? .sakuraCabin {
         case .lighthouse: lighthouse(s, c)
         case .windmill: windmill(s, c)
         case .sakuraCabin: sakuraCabin(s, c)
@@ -46,9 +60,9 @@ public enum IsleBlueprints {
     struct Palette {
         let main: IslePaint
         let second: IslePaint
-        let accent: IslePaint
+        var accent: IslePaint
         /// 依時段亮起的窗戶。
-        let window: IslePaint
+        var window: IslePaint
         let lantern: IslePaint
         /// 夜裡發光的程度（白天約 0.1）。
         let glow: Float
@@ -77,6 +91,13 @@ public enum IsleBlueprints {
                 ? IslePaint(1.0, 0.84, 0.48, glow: 0.45 + 0.55 * glow)
                 : IslePaint(0.42, 0.60, 0.72, finish: .gloss)
             lantern = IslePaint(1.0, 0.46, 0.32, glow: time.isLit ? 0.9 : 0.25)
+        }
+
+        /// 同一套配色換一個點綴色（花、旗幟）。
+        func tinted(_ paint: IslePaint) -> Palette {
+            var copy = self
+            copy.accent = paint
+            return copy
         }
 
         func lit(_ paint: IslePaint, day: Float = 0.12) -> IslePaint { paint.glowing(max(day, glow)) }
@@ -137,8 +158,9 @@ public enum IsleBlueprints {
 
     // MARK: - Gift & ruins
 
-    static func giftBox(time: ResolvedTimeOfDay) -> IsleModel {
-        let s = IsleSculptor()
+    /// 禮盒佔的格子和裡面的建築一樣多：大禮盒四周有木棧板和小盒子，看得出這次是大傢伙。
+    static func giftBox(_ footprint: IsleFootprint, time: ResolvedTimeOfDay) -> IsleModel {
+        let s = IsleSculptor(origin: footprint.center)
         let c = Palette(main: "#FBBF24", second: "#F43F5E", accent: "#FEF08A", time: time)
         s.setLoop(1.6)
         s.moving(.bob(height: 0.09), 0, 0.04, 0) {
@@ -153,6 +175,23 @@ public enum IsleBlueprints {
             s.at(0.08, 0.50, 0, roll: -0.45) { s.ring(0.065, 0.024, 0, 0, 0, ribbon, seg: 14) }
             s.ball(0.042, 0, 0.475, 0, ribbon.shade(0.15), seg: 10)
         }
+        guard footprint != .single else { return s.model }
+        let wood = IslePaint(0.80, 0.62, 0.43), wraps = ["#60A5FA", "#34D399", "#F472B6", "#A78BFA"].map { IslePaint(hex: $0) }
+        for (index, cell) in footprint.cells.enumerated() {
+            let x = Float(cell.x) - footprint.center.x, z = Float(cell.y) - footprint.center.z
+            for plank in 0..<4 {
+                s.box(0.90, 0.030, 0.19, x, 0, z + (Float(plank) - 1.5) * 0.222, wood.shade(plank % 2 == 0 ? 0.05 : -0.05), bevel: 0.006)
+            }
+            // 中央那格留給大禮盒
+            guard abs(x) + abs(z) > 0.6 || footprint == .corner && index > 0 else { continue }
+            let wrap = wraps[index % wraps.count].glowing(0.12), bow = IslePaint(hex: "#FEF3C7")
+            s.at(x + 0.02, 0.031, z - 0.02, yaw: Float(index) * 0.5 + 0.2) {
+                s.box(0.26, 0.20, 0.26, 0, 0, 0, wrap, bevel: 0.012)
+                s.box(0.052, 0.206, 0.268, 0, 0, 0, bow, bevel: 0)
+                s.box(0.268, 0.206, 0.052, 0, 0, 0, bow, bevel: 0)
+                s.ball(0.032, 0, 0.222, 0, bow, seg: 8)
+            }
+        }
         return s.model
     }
 
@@ -160,6 +199,16 @@ public enum IsleBlueprints {
     static func ruins(of def: IsleBuildingDefinition, time: ResolvedTimeOfDay) -> IsleModel {
         let s = IsleSculptor()
         let c = Palette(def: def, time: time)
+        for (index, cell) in def.footprint.cells.enumerated() {
+            // 每格倒的樣子不同，才不像複製貼上
+            s.at(Float(cell.x), 0, Float(cell.y), yaw: Float(index) * .pi / 2) { rubble(s, c) }
+        }
+        s.smoke(0, 0.18, 0.02)
+        if let last = def.footprint.cells.last, def.footprint != .single { s.smoke(Float(last.x), 0.18, Float(last.y)) }
+        return s.model
+    }
+
+    private static func rubble(_ s: IsleSculptor, _ c: Palette) {
         let wall = c.main.shade(-0.38), roof = c.second.shade(-0.35)
         let ash = IslePaint(0.27, 0.28, 0.32), ember = IslePaint(1.0, 0.42, 0.10, glow: 0.85)
         s.cone(0.42, 0.36, 0.03, 0, 0, 0, ash, seg: 14)
@@ -177,8 +226,6 @@ public enum IsleBlueprints {
         s.cyl(0.010, 0.42, 0.26, 0, -0.02, c.darkWood, seg: 6)
         s.gable(0.17, 0.0, 0.0, 0.26, 0.30, -0.02, ember)
         s.box(0.15, 0.10, 0.012, 0.185, 0.31, -0.02, IslePaint(0.90, 0.24, 0.20, glow: 0.3), bevel: 0)
-        s.smoke(0, 0.18, 0.02)
-        return s.model
     }
 
     // MARK: - Original ten
@@ -264,7 +311,7 @@ public enum IsleBlueprints {
         windowFront(s, c, 0.11, 0.09, 0.02, 0.14, 0.132)
         windowSide(s, c, 0.12, 0.09, 0.132, 0.14, -0.08)
         s.box(0.07, 0.17, 0.07, -0.24, 0.42, -0.17, c.stone.shade(-0.15))
-        fluffyTree(s, c, 0.27, 0.17, 1.02, c.accent)
+        fluffyTree(s, c, 0.26, 0.17, 1.02, c.accent)
         for (x, z) in [(Float(0.14), Float(0.33)), (0.34, 0.36), (0.05, 0.28), (0.40, 0.05), (-0.06, 0.38), (0.24, 0.40)] {
             s.cyl(0.018, 0.006, x, 0, z, c.accent.shade(0.15), seg: 6)
         }
@@ -335,9 +382,10 @@ public enum IsleBlueprints {
             }
         }
         for i in 0..<5 { s.box(0.115, 0.10, 0.008, -0.248 + Float(i) * 0.124, 0.36, 0.285, i % 2 == 0 ? c.second : c.white, bevel: 0) }
+        for x in [Float(-0.13), 0.13] { s.box(0.022, 0.10, 0.022, x, 0.50, 0.10, c.darkWood, bevel: 0) }
         s.box(0.36, 0.13, 0.035, 0, 0.585, 0.10, c.darkWood)
         s.box(0.32, 0.095, 0.04, 0, 0.602, 0.104, c.lit(c.accent, day: 0.35), bevel: 0)
-        for x in [Float(-0.09), 0.0, 0.09] { s.box(0.045, 0.055, 0.044, x, 0.622, 0.106, c.second.shade(-0.2), bevel: 0) }
+        for x in [Float(-0.09), 0.0, 0.09] { s.box(0.045, 0.055, 0.032, x, 0.622, 0.113, c.second.shade(-0.2), bevel: 0) }
         for x in [Float(-0.36), 0.36] {
             s.ball(0.052, x, 0.37, 0.28, c.lantern, sy: 1.25, seg: 12)
             s.cyl(0.024, 0.014, x, 0.428, 0.28, c.darkWood, seg: 8)
@@ -404,10 +452,10 @@ public enum IsleBlueprints {
         }
         s.box(0.60, 0.42, 0.50, 0, 0.10, 0, glass, bevel: 0)
         s.box(0.63, 0.022, 0.53, 0, 0.52, 0, frame, bevel: 0.003)
-        for x in [Float(-0.30), -0.10, 0.10, 0.30] { s.box(0.016, 0.42, 0.016, x, 0.10, 0.25, frame, bevel: 0) }
-        for z in [Float(-0.25), -0.083, 0.083] { s.box(0.016, 0.42, 0.016, 0.30, 0.10, z, frame, bevel: 0) }
-        s.box(0.60, 0.012, 0.014, 0, 0.31, 0.25, frame, bevel: 0)
-        s.box(0.014, 0.012, 0.50, 0.30, 0.31, 0, frame, bevel: 0)
+        for x in [Float(-0.30), -0.10, 0.10, 0.30] { s.box(0.016, 0.43, 0.016, x, 0.10, 0.25, frame, bevel: 0) }
+        for z in [Float(-0.25), -0.083, 0.083] { s.box(0.016, 0.43, 0.016, 0.30, 0.10, z, frame, bevel: 0) }
+        s.box(0.61, 0.012, 0.014, 0, 0.31, 0.25, frame, bevel: 0)
+        s.box(0.014, 0.012, 0.51, 0.30, 0.31, 0, frame, bevel: 0)
         s.hip(0.60, 0.20, 0.50, 0, 0.54, 0, glass, topW: 0.40, topD: 0.40)
         for (sx, sz) in [(Float(-1), Float(1)), (1, 1), (1, -1)] {
             s.rod(V3(sx * 0.30, 0.54, sz * 0.25), V3(sx * 0.12, 0.74, sz * 0.10), 0.009, frame, seg: 5)
@@ -753,10 +801,7 @@ public enum IsleBlueprints {
             s.rod(V3(-0.135, 0.47 * t, 0.40 - 0.125 * t), V3(-0.045, 0.47 * t, 0.40 - 0.125 * t), 0.008, c.wood.shade(0.2), seg: 5)
         }
         // 串燈與輪胎鞦韆
-        for i in 0...6 {
-            let t = Float(i) / 6
-            s.ball(0.014, -0.22 + 0.44 * t, 0.69 - 0.10 * sin(t * .pi), 0.20, c.lit(c.accent, day: 0.45), seg: 6)
-        }
+        s.bulbs(V3(-0.225, 0.695, 0.135), V3(0.165, 0.695, 0.135), 7, [c.lit(c.accent, day: 0.45)], sag: 0.06)
         s.rod(V3(0.30, 0.70, -0.02), V3(0.33, 0.20, 0.06), 0.005, c.white, seg: 4)
         s.ring(0.05, 0.018, 0.333, 0.155, 0.06, IslePaint(0.18, 0.19, 0.22), seg: 14)
     }
@@ -1132,6 +1177,7 @@ public enum IsleBlueprints {
             s.box(0.12, 0.008, 0.12, -0.28, y, -0.17, steel, bevel: 0)
         }
         s.rod(V3(-0.23, 0.70, -0.13), V3(-0.12, 0.70, -0.07), 0.013, c.second)
+        s.cyl(0.006, 0.14, -0.28, 0.80, -0.17, steel, seg: 5)
         s.ball(0.016, -0.28, 0.94, -0.17, IslePaint(1, 0.3, 0.25, glow: 0.9), seg: 7)
         s.smoke(0.12, 0.10, 0.16)
     }

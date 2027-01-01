@@ -166,8 +166,18 @@ public struct ChronoIsleApp: App {
         case "defense":
             router.selectedTab = .defense
         case "catalog":
-            store.loadShowcaseIslandIfEmptyForCIScreenshot()
+            store.loadArchipelagoForCIScreenshot()
             router.selectedTab = .catalog
+        case "series":
+            store.loadArchipelagoForCIScreenshot()
+            router.selectedTab = .catalog
+            router.catalogSeries = .hanami
+        case "detail_3d", "night_25d":
+            store.loadArchipelagoForCIScreenshot()
+            store.setRendererStyle(target == "detail_3d" ? .sky3D : .sea25D)
+            store.setTimeOfDayPreference(target == "detail_3d" ? .day : .night)
+            router.selectedTab = .island
+            router.islandFocus = .plot(target == "detail_3d" ? IslePlot(1, 0) : .home)
         case "profile":
             store.loadShowcaseIslandIfEmptyForCIScreenshot()
             router.selectedTab = .profile

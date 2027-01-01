@@ -38,6 +38,12 @@ public struct IsleScene3DView: UIViewRepresentable {
         cameraNode.camera?.fieldOfView = 36
         cameraNode.camera?.zNear = 0.5
         cameraNode.camera?.zFar = 200
+        // 屋簷下、牆腳邊淡淡的暗角，模型才坐得穩
+        cameraNode.camera?.screenSpaceAmbientOcclusionIntensity = 0.8
+        cameraNode.camera?.screenSpaceAmbientOcclusionRadius = 0.22
+        cameraNode.camera?.screenSpaceAmbientOcclusionBias = 0.02
+        cameraNode.camera?.screenSpaceAmbientOcclusionDepthThreshold = 0.12
+        cameraNode.camera?.screenSpaceAmbientOcclusionNormalThreshold = 0.3
         scene.rootNode.addChildNode(cameraNode)
         context.coordinator.cameraNode = cameraNode
         context.coordinator.aimCamera(at: stage)
@@ -65,7 +71,7 @@ public struct IsleScene3DView: UIViewRepresentable {
         scene.rootNode.addChildNode(ambient)
         context.coordinator.ambientNode = ambient
 
-        // Floating Sky Island base (5×5 tiles + tapered rock underside + waterfall + satellite rocks)
+        // 島體、建築、提示標記都掛在這個節點下
         let islandRoot = SCNNode()
         islandRoot.name = "island_root"
         scene.rootNode.addChildNode(islandRoot)
@@ -97,7 +103,7 @@ public struct IsleScene3DView: UIViewRepresentable {
         let coordinator = context.coordinator
         if coordinator.lastTimeOfDay != stage.timeOfDay {
             coordinator.applyLighting(timeOfDay: stage.timeOfDay, scene: scene)
-            if coordinator.lands == stage.lands { coordinator.retimeIsland(timeOfDay: stage.timeOfDay) }
+            if coordinator.lands == stage.lands { coordinator.rebuildScenery(timeOfDay: stage.timeOfDay) }
         }
         if coordinator.lands != stage.lands {
             coordinator.buildIslandGeometry(lands: stage.lands, timeOfDay: stage.timeOfDay)
@@ -131,9 +137,11 @@ public struct IsleScene3DView: UIViewRepresentable {
         private var aspect: Float = 1.1
         private var viewSize = CGSize(width: 390, height: 340)
         private var farthest: Float = IsleCameraMath.maxDistance
-        private var tileNodes: [IsleTile: SCNNode] = [:]
+        private var ground = IsleGroundMap([])
+        private var markNodes: [IsleTile: (kind: IsleStage.Mark, node: SCNNode)] = [:]
         private var sceneryRoot = SCNNode()
-        private var placedNodes: [UUID: (look: String, tile: IsleTile, node: SCNNode)] = [:]
+        private var sceneryTask: Task<Void, Never>?
+        private var placedNodes: [UUID: (look: String, item: IsleBuildingInstance, node: SCNNode)] = [:]
 
         init(parent: IsleScene3DView) {
             self.parent = parent
@@ -167,8 +175,8 @@ public struct IsleScene3DView: UIViewRepresentable {
         func aimCamera(at stage: IsleStage, animated: Bool? = nil) {
             let animated = animated ?? (shownFocus != nil)
             shownFocus = stage.focus
-            let framing = IsleGeometry.framing(stage.focus, plots: stage.lands.map(\.plot), pitch: IsleGeometry.skyPitch)
-            let overview = IsleGeometry.framing(.all, plots: stage.lands.map(\.plot), pitch: IsleGeometry.skyPitch)
+            let framing = IsleGeometry.framing(stage.focus, plots: stage.lands.map(\.plot))
+            let overview = IsleGeometry.framing(.all, plots: stage.lands.map(\.plot))
             target = (framing.x, framing.z)
             distance = IsleCameraMath.fittingDistance(reach: framing.reach, aspect: aspect)
             farthest = max(IsleCameraMath.maxDistance, IsleCameraMath.fittingDistance(reach: overview.reach, aspect: aspect) * 1.15)
@@ -202,109 +210,117 @@ public struct IsleScene3DView: UIViewRepresentable {
         }
 
         func buildIslandGeometry(lands: [IsleLand], timeOfDay: ResolvedTimeOfDay) {
-            guard let islandRoot else { return }
             self.lands = lands
-            for node in tileNodes.values { node.removeFromParentNode() }
-            tileNodes.removeAll()
-
-            // Distinct bevelled grass tiles for every island (no overlap, hardware Z-buffer!)
-            for tile in lands.flatMap(\.tiles) {
-                let tileGeo = SCNBox(width: 0.96, height: 0.18, length: 0.96, chamferRadius: 0.03)
-                let mat = SCNMaterial()
-                mat.roughness.contents = 0.85
-                mat.lightingModel = .physicallyBased
-                tileGeo.materials = [mat]
-
-                let tileNode = SCNNode(geometry: tileGeo)
-                tileNode.name = "tile_\(tile.x)_\(tile.y)"
-                tileNode.position = Self.spot(tile, y: -0.09)
-                islandRoot.addChildNode(tileNode)
-                tileNodes[tile] = tileNode
-            }
-
+            ground = IsleGroundMap(lands)
             rebuildScenery(timeOfDay: timeOfDay)
-            updateIslandColors(timeOfDay: timeOfDay)
         }
 
-        private static func spot(_ tile: IsleTile, y: Float) -> SCNVector3 {
-            let p = IsleGeometry.position(of: tile, pitch: IsleGeometry.skyPitch)
-            return SCNVector3(p.x, y, p.z)
+        private func spot(_ tile: IsleTile, lift: Float) -> SCNVector3 {
+            let p = IsleGeometry.position(of: tile)
+            return SCNVector3(p.x, Float(ground.level(tile)) * IsleGeometry.levelHeight + lift, p.z)
         }
 
-        /// 島體、瀑布、衛星小島與雲；燈光會隨時段亮起，所以換時段時重建。
-        private func rebuildScenery(timeOfDay: ResolvedTimeOfDay) {
-            sceneryRoot.removeFromParentNode()
+        /// 背景做好的網格交回主執行緒時用；交出來之前沒有別人碰過它。
+        private struct Parcel: @unchecked Sendable { let node: SCNNode }
+
+        /// 地形、瀑布、衛星小島與雲；燈光會隨時段亮起，所以換時段時重建。
+        func rebuildScenery(timeOfDay: ResolvedTimeOfDay) {
+            sceneryTask?.cancel()
+            let old = sceneryRoot
             sceneryRoot = SCNNode()
             sceneryRoot.name = "scenery"
             islandRoot?.addChildNode(sceneryRoot)
-            for land in lands {
-                let center = IsleGeometry.position(of: land.plot, pitch: IsleGeometry.skyPitch)
-                let ground = SCNNode()
-                ground.position = SCNVector3(center.x, 0, center.z)
-                sceneryRoot.addChildNode(ground)
-                addScenery(around: land, to: ground, timeOfDay: timeOfDay)
+            let map = ground, focus = parent.stage.focus
+            var waiting: [(terrain: IsleTerrain, holder: SCNNode)] = []
+            for (index, land) in lands.enumerated() {
+                let center = IsleGeometry.position(of: land.plot)
+                let holder = SCNNode()
+                holder.position = SCNVector3(center.x, 0, center.z)
+                sceneryRoot.addChildNode(holder)
+                addScenery(around: land, to: holder, timeOfDay: timeOfDay, isLively: index < 8)
+                let terrain = IsleTerrain(land, in: map, time: timeOfDay)
+                // 正在看的那塊馬上要有，其他的在背景補上
+                if focus == .plot(land.plot) || lands.count == 1 || Self.isMeshReady(terrain) {
+                    holder.addChildNode(Self.mesh(for: terrain))
+                } else {
+                    waiting.append((terrain, holder))
+                }
             }
-            for bridge in IsleGeometry.bridges(between: lands, pitch: IsleGeometry.skyPitch) {
-                let node = Isle3DBuildingFactory.meshNode(
-                    IsleScenery.bridge(length: bridge.length, alongX: bridge.alongX, footing: 0, time: timeOfDay).fixed,
-                    cacheKey: "scenery|\(timeOfDay.rawValue)|bridge\(bridge.alongX)|\(bridge.length)"
-                )
-                node.position = SCNVector3(bridge.x, 0, bridge.z)
-                sceneryRoot.addChildNode(node)
+            guard !waiting.isEmpty else {
+                old.removeFromParentNode()
+                return
+            }
+            sceneryTask = Task { @MainActor in
+                for entry in waiting {
+                    let terrain = entry.terrain
+                    let parcel = await Task.detached(priority: .userInitiated) { Parcel(node: Self.mesh(for: terrain)) }.value
+                    guard !Task.isCancelled else { break }
+                    entry.holder.addChildNode(parcel.node)
+                }
+                // 換時段時，舊的留到新的都好了才拿掉，畫面不會閃
+                old.removeFromParentNode()
             }
         }
 
-        /// 一座島的地形與周邊小景。衛星小島與雲只放在沒有鄰島的那一側，才不會卡進別座島。
-        private func addScenery(around land: IsleLand, to ground: SCNNode, timeOfDay: ResolvedTimeOfDay) {
-            let plot = land.plot, isHome = land.shape == .square
-            let owned = Set(lands.map(\.plot))
-            func isOpen(_ dx: Int, _ dy: Int) -> Bool { !owned.contains(IslePlot(plot.x + dx, plot.y + dy)) }
-            let key = "scenery|\(timeOfDay.rawValue)"
+        private nonisolated static func isMeshReady(_ terrain: IsleTerrain) -> Bool {
+            Isle3DBuildingFactory.isCached("plate|\(terrain.artKey)")
+        }
 
-            ground.addChildNode(Isle3DBuildingFactory.meshNode(
-                IsleScenery.skyIsland(shape: land.shape, time: timeOfDay).fixed, cacheKey: key + "|island|\(land.shape.rawValue)"
-            ))
-            if isHome {
-                // 泉眼與瀑布是主島的招牌
-                let falls = Isle3DBuildingFactory.meshNode(IsleScenery.waterfall().fixed, cacheKey: "scenery|falls")
-                falls.name = Isle3DBuildingFactory.decorationName
-                ground.addChildNode(falls)
-                addWaterfallSpray(to: ground)
+        private nonisolated static func mesh(for terrain: IsleTerrain) -> SCNNode {
+            let key = "plate|\(terrain.artKey)"
+            let node = Isle3DBuildingFactory.isCached(key)
+                ? Isle3DBuildingFactory.meshNode([], cacheKey: key)
+                : Isle3DBuildingFactory.meshNode(terrain.model(.sky, tall: true).fixed, cacheKey: key)
+            node.name = plateName
+            return node
+        }
+
+        nonisolated static let plateName = "plate"
+
+        /// 一塊板塊周邊的小景。衛星小島與雲只放在面向天空的那一側，才不會卡進隔壁。
+        private func addScenery(around land: IsleLand, to holder: SCNNode, timeOfDay: ResolvedTimeOfDay, isLively: Bool) {
+            let plot = land.plot
+            func isOpen(_ dx: Int, _ dy: Int) -> Bool { !ground.owns(IslePlot(plot.x + dx, plot.y + dy)) }
+
+            for (index, fall) in IsleTerrain(land, in: ground, time: timeOfDay).falls.enumerated() where isLively && index < 3 {
+                let spray = SCNNode()
+                spray.position = SCNVector3(fall.x, 0, fall.z)
+                spray.eulerAngles = SCNVector3(0, fall.yaw, 0)
+                addWaterfallSpray(to: spray)
+                holder.addChildNode(spray)
             }
 
-            // 主島旁三座緩緩浮沉的衛星小島
+            // 主板塊旁三座緩緩浮沉的衛星小島
             let islets: [(Float, Float, Float, Float, Bool)] = [
-                (-3.95, -0.35, 1.0, 1.15, isOpen(-1, 0)), (3.35, -0.75, -2.6, 1.15, isOpen(1, 0)), (-1.6, -1.95, 3.0, 0.95, isOpen(0, 1)),
+                (-5.3, -0.45, 1.5, 1.35, isOpen(-1, 0)), (5.2, -0.85, -3.2, 1.35, isOpen(1, 0)), (-2.6, -1.9, 5.0, 1.1, isOpen(0, 1)),
             ]
-            for (kind, spec) in islets.enumerated() where isHome && spec.4 {
+            for (kind, spec) in islets.enumerated() where plot == .home && spec.4 {
                 let node = Isle3DBuildingFactory.meshNode(
-                    IsleScenery.islet(kind, time: timeOfDay).fixed, cacheKey: key + "|islet\(kind)"
+                    IsleScenery.islet(kind, time: timeOfDay).fixed, cacheKey: "scenery|\(timeOfDay.rawValue)|islet\(kind)"
                 )
                 node.position = SCNVector3(spec.0, spec.1, spec.2)
                 node.scale = SCNVector3(spec.3, spec.3, spec.3)
                 float(node, height: 0.18, seconds: 1.9 + Double(kind) * 0.4)
-                ground.addChildNode(node)
+                holder.addChildNode(node)
             }
 
             let clouds: [(Float, Float, Float, Float, Bool)] = [
-                (-3.3, -1.7, -3.2, 1.5, isOpen(-1, 0) && isOpen(0, -1) && isOpen(-1, -1)), (3.9, -1.9, 1.7, 1.2, isOpen(1, 0)),
-                (0.6, -2.6, 3.7, 1.35, isOpen(0, 1)), (-4.6, 0.6, -2.4, 0.9, isOpen(-1, 0)),
+                (-4.7, -1.7, -4.6, 1.9, isOpen(-1, 0) && isOpen(0, -1) && isOpen(-1, -1)), (5.4, -1.9, 2.4, 1.5, isOpen(1, 0)),
+                (1.0, -2.6, 5.2, 1.7, isOpen(0, 1)), (-6.2, 0.6, -3.0, 1.1, isOpen(-1, 0)),
             ]
-            for (index, spec) in clouds.enumerated() where spec.4 {
+            for (index, spec) in clouds.enumerated() where isLively && spec.4 {
                 let node = Isle3DBuildingFactory.meshNode(IsleScenery.cloud(seed: index).fixed, cacheKey: "scenery|cloud\(index)")
                 node.name = Isle3DBuildingFactory.decorationName
-                // 擴建的島比主島寬，雲要再往外推
-                let spread: Float = isHome ? 1 : 1.3
-                node.position = SCNVector3(spec.0 * spread, spec.1, spec.2 * spread)
+                node.position = SCNVector3(spec.0, spec.1, spec.2)
                 node.scale = SCNVector3(spec.3, spec.3, spec.3)
                 node.castsShadow = false
                 let drift = SCNAction.moveBy(x: 0.7, y: 0.05, z: -0.35, duration: 11 + Double(index) * 2.5)
                 drift.timingMode = .easeInEaseOut
                 node.runAction(.repeatForever(.sequence([drift, drift.reversed()])))
-                ground.addChildNode(node)
+                holder.addChildNode(node)
             }
 
-            if timeOfDay == .night { ground.addChildNode(fireflies()) }
+            if timeOfDay == .night, isLively { holder.addChildNode(fireflies()) }
         }
 
         private func addWaterfallSpray(to ground: SCNNode) {
@@ -317,14 +333,14 @@ public struct IsleScene3DView: UIViewRepresentable {
             drops.particleSizeVariation = 0.03
             drops.particleVelocity = 0.7
             drops.particleVelocityVariation = 0.25
-            drops.emittingDirection = SCNVector3(0.05, -1, 0)
+            drops.emittingDirection = SCNVector3(0, -1, 0.05)
             drops.acceleration = SCNVector3(0, -2.6, 0)
             drops.spreadingAngle = 3
-            drops.emitterShape = SCNBox(width: 0.04, height: 0.02, length: 0.30, chamferRadius: 0)
+            drops.emitterShape = SCNBox(width: 0.40, height: 0.02, length: 0.04, chamferRadius: 0)
             drops.particleColor = UIColor(white: 1, alpha: 0.75)
             drops.blendMode = .alpha
             let dropNode = SCNNode()
-            dropNode.position = SCNVector3(3.15, -0.12, 0.15)
+            dropNode.position = SCNVector3(0, -0.12, 0)
             dropNode.addParticleSystem(drops)
             ground.addChildNode(dropNode)
 
@@ -339,7 +355,7 @@ public struct IsleScene3DView: UIViewRepresentable {
             mist.particleColor = UIColor(red: 0.90, green: 0.96, blue: 1.0, alpha: 0.30)
             mist.blendMode = .alpha
             let mistNode = SCNNode()
-            mistNode.position = SCNVector3(3.20, -2.50, 0.15)
+            mistNode.position = SCNVector3(0, -2.35, 0.08)
             mistNode.addParticleSystem(mist)
             ground.addChildNode(mistNode)
         }
@@ -360,7 +376,7 @@ public struct IsleScene3DView: UIViewRepresentable {
             glow.particleVelocity = 0.12
             glow.particleVelocityVariation = 0.1
             glow.spreadingAngle = 180
-            glow.emitterShape = SCNBox(width: 5.2, height: 0.5, length: 5.2, chamferRadius: 0)
+            glow.emitterShape = SCNBox(width: 6.6, height: 0.5, length: 6.6, chamferRadius: 0)
             glow.particleColor = UIColor(red: 1.0, green: 0.92, blue: 0.55, alpha: 0.9)
             glow.blendMode = .additive
             let node = SCNNode()
@@ -369,32 +385,41 @@ public struct IsleScene3DView: UIViewRepresentable {
             return node
         }
 
-        func retimeIsland(timeOfDay: ResolvedTimeOfDay) {
-            rebuildScenery(timeOfDay: timeOfDay)
-            updateIslandColors(timeOfDay: timeOfDay)
+        /// 提示標記：浮在地面上的半透明方塊，只有需要的格子才有。
+        private func syncMarks(_ marks: [IsleTile: IsleStage.Mark]) {
+            for (tile, entry) in markNodes where marks[tile] != entry.kind {
+                entry.node.removeFromParentNode()
+                markNodes[tile] = nil
+            }
+            for (tile, kind) in marks where markNodes[tile] == nil {
+                let node = SCNNode(geometry: Self.markGeometry(kind))
+                node.name = Isle3DBuildingFactory.decorationName
+                node.position = spot(tile, lift: 0.03)
+                node.castsShadow = false
+                node.renderingOrder = 5
+                islandRoot?.addChildNode(node)
+                markNodes[tile] = (kind, node)
+            }
         }
 
-        private func updateIslandColors(timeOfDay: ResolvedTimeOfDay) {
-            // 底色固定，明暗交給燈光；夜裡稍微提藍，棋盤才不會糊成一片
-            let night = timeOfDay == .night
-            let grassA = night ? UIColor(red: 0.50, green: 0.80, blue: 0.62, alpha: 1) : UIColor(red: 0.50, green: 0.79, blue: 0.50, alpha: 1)
-            let grassB = night ? UIColor(red: 0.42, green: 0.71, blue: 0.56, alpha: 1) : UIColor(red: 0.42, green: 0.72, blue: 0.45, alpha: 1)
+        private static var markGeometries: [IsleStage.Mark: SCNGeometry] = [:]
 
-            for (tile, node) in tileNodes {
-                node.geometry?.firstMaterial?.diffuse.contents = (tile.localX + tile.localY) % 2 == 0 ? grassA : grassB
-            }
+        private static func markGeometry(_ kind: IsleStage.Mark) -> SCNGeometry {
+            if let hit = markGeometries[kind] { return hit }
+            let box = SCNBox(width: 0.93, height: 0.022, length: 0.93, chamferRadius: 0.011)
+            let material = SCNMaterial()
+            material.lightingModel = .constant
+            material.diffuse.contents = kind.color
+            material.transparency = kind == .clear || kind == .crowded ? 0.48 : 0.62
+            material.writesToDepthBuffer = false
+            box.materials = [material]
+            markGeometries[kind] = box
+            return box
         }
 
         func syncBuildings(_ stage: IsleStage) {
             let buildings = stage.buildings, timeOfDay = stage.timeOfDay
-            // Highlight selected tile or valid move targets
-            let marks = stage.marks
-            for (tile, node) in tileNodes {
-                let color = marks[tile].map { kind in
-                    kind.color.withAlphaComponent(kind == .clear || kind == .crowded ? 0.36 : 0.45)
-                }
-                node.geometry?.firstMaterial?.emission.contents = color ?? UIColor.black
-            }
+            syncMarks(stage.marks)
 
             guard let buildingsRoot else { return }
             // 只更新有變動的建築：其他建築的動畫不會因為蓋了一棟新的就全部重來
@@ -406,26 +431,32 @@ public struct IsleScene3DView: UIViewRepresentable {
             }
             for item in buildings {
                 let look = IsleMiniatureCache.artKey(for: item, time: timeOfDay)
-                let spot = Self.spot(item.tile, y: 0.005)
-                if let old = placedNodes[item.id], old.look == look {
-                    if old.tile != item.tile {
-                        old.node.runAction(hop(to: spot), forKey: "hop")
-                        placedNodes[item.id] = (look, item.tile, old.node)
+                let place = spot(item.tile, lift: 0.005)
+                let previous = placedNodes[item.id]
+                if let old = previous, old.look == look {
+                    if old.item.tile != item.tile { old.node.runAction(hop(to: place), forKey: "hop") }
+                    if old.item.turn != item.turn {
+                        let swing = SCNAction.rotateTo(x: 0, y: Self.yaw(item), z: 0, duration: 0.32, usesShortestUnitArc: true)
+                        swing.timingMode = .easeInEaseOut
+                        old.node.runAction(swing, forKey: "turn")
                     }
+                    placedNodes[item.id] = (look, item, old.node)
                     continue
                 }
-                let previous = placedNodes[item.id]
                 previous?.node.removeFromParentNode()
                 let node = Isle3DBuildingFactory.makeNode(for: item, timeOfDay: timeOfDay)
-                node.position = spot
+                node.position = place
+                node.eulerAngles = SCNVector3(0, Float(Self.yaw(item)), 0)
                 buildingsRoot.addChildNode(node)
-                placedNodes[item.id] = (look, item.tile, node)
+                placedNodes[item.id] = (look, item, node)
                 // 新落成、開箱或修復時彈一下；單純換時段不彈
                 let onlyTimeChanged = previous.map { Self.lookWithoutTime($0.look) == Self.lookWithoutTime(look) } ?? false
                 if !firstLoad, !onlyTimeChanged { node.runAction(popIn(node)) }
             }
             for (id, entry) in placedNodes { entry.node.opacity = stage.isFaded(id) ? 0.35 : 1 }
         }
+
+        private static func yaw(_ item: IsleBuildingInstance) -> CGFloat { CGFloat(item.turn) * .pi / 2 }
 
         static func lookWithoutTime(_ look: String) -> Substring {
             look.lastIndex(of: "|").map { look[..<$0] } ?? look[...]
@@ -441,7 +472,7 @@ public struct IsleScene3DView: UIViewRepresentable {
         }
 
         private func hop(to spot: SCNVector3) -> SCNAction {
-            let up = SCNAction.move(to: SCNVector3(spot.x, 0.9, spot.z), duration: 0.32)
+            let up = SCNAction.move(to: SCNVector3(spot.x, spot.y + 0.9, spot.z), duration: 0.32)
             up.timingMode = .easeInEaseOut
             let down = SCNAction.move(to: spot, duration: 0.18)
             down.timingMode = .easeIn
@@ -465,12 +496,17 @@ public struct IsleScene3DView: UIViewRepresentable {
                             parent.onSelectBuilding(id)
                             return
                         }
-                        if name.hasPrefix("tile_") {
-                            let parts = name.split(separator: "_")
-                            if parts.count == 3, let gx = Int(parts[1]), let gy = Int(parts[2]) {
-                                parent.onSelectTile(IsleTile(gx, gy))
-                                return
+                        if name == Self.plateName {
+                            // 地面是一整片，用點到的世界座標換算是哪一格
+                            let p = hit.worldCoordinates, n = hit.worldNormal
+                            // 點在高台側面時往內縮一點，才會算到高台那格
+                            guard let tile = IsleGeometry.tile(atX: p.x - n.x * 0.05, z: p.z - n.z * 0.05), ground.cell(tile) != nil else { return }
+                            if !tilesOnly, let standing = parent.stage.buildings.first(where: { $0.cells.contains(tile) }) {
+                                parent.onSelectBuilding(standing.id)
+                            } else if ground.isBuildable(tile) {
+                                parent.onSelectTile(tile)
                             }
+                            return
                         }
                     }
                     current = n.parent
