@@ -443,6 +443,8 @@ public struct IsleBuildingInstance: Identifiable, Codable, Hashable, Sendable {
     public var repairedAt: Date?
     /// 轉了幾個 90 度（0...3）。
     public var turn: Int
+    /// 使用者指定加蓋的，不影響保底。
+    public var isOrdered: Bool
 
     public init(
         id: UUID = UUID(),
@@ -455,7 +457,8 @@ public struct IsleBuildingInstance: Identifiable, Codable, Hashable, Sendable {
         isRuined: Bool = false,
         isInWarehouse: Bool = false,
         repairedAt: Date? = nil,
-        turn: Int = 0
+        turn: Int = 0,
+        isOrdered: Bool = false
     ) {
         self.id = id
         self.buildingKey = buildingKey
@@ -468,6 +471,7 @@ public struct IsleBuildingInstance: Identifiable, Codable, Hashable, Sendable {
         self.isInWarehouse = isInWarehouse
         self.repairedAt = repairedAt
         self.turn = ((turn % 4) + 4) % 4
+        self.isOrdered = isOrdered
     }
 
     public init(from decoder: Decoder) throws {
@@ -483,6 +487,7 @@ public struct IsleBuildingInstance: Identifiable, Codable, Hashable, Sendable {
         self.isInWarehouse = try c.decodeIfPresent(Bool.self, forKey: .isInWarehouse) ?? false
         self.repairedAt = try c.decodeIfPresent(Date.self, forKey: .repairedAt)
         self.turn = (((try c.decodeIfPresent(Int.self, forKey: .turn) ?? 0) % 4) + 4) % 4
+        self.isOrdered = try c.decodeIfPresent(Bool.self, forKey: .isOrdered) ?? false
     }
 
     public var definition: IsleBuildingDefinition {
@@ -506,6 +511,15 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
     public var offerSeed: Int
     /// 心願系列：大約一半的禮盒會從這個系列裡抽。
     public var wishSeries: String?
+    /// 每天已經發過幾箱（`dayKey` → 箱數）。
+    public var dailyGrants: [String: Int]
+    /// 從這一刻之後開工的才算進每日結算。舊版存檔沒有這個欄位（nil），
+    /// 更新後第一次開啟時補上，已經領過禮盒的專注才不會再算一次。
+    public var rewardStart: Date?
+    /// 條件已達成、等著送達的彩蛋。
+    public var pendingEggs: [String]
+    /// 使用者指定要再蓋一棟的建築。
+    public var orders: [String]
 
     public init(
         rendererStyle: IsleRendererStyle = .sky3D,
@@ -519,7 +533,11 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
         lastReminderDayKey: String? = nil,
         lands: [IsleLand] = [.home],
         offerSeed: Int = 0,
-        wishSeries: String? = nil
+        wishSeries: String? = nil,
+        dailyGrants: [String: Int] = [:],
+        rewardStart: Date? = Date(timeIntervalSince1970: 0),
+        pendingEggs: [String] = [],
+        orders: [String] = []
     ) {
         self.rendererStyle = rendererStyle
         self.timeOfDayPreference = timeOfDayPreference
@@ -533,6 +551,10 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
         self.lands = Self.normalized(lands)
         self.offerSeed = offerSeed
         self.wishSeries = wishSeries
+        self.dailyGrants = dailyGrants
+        self.rewardStart = rewardStart
+        self.pendingEggs = pendingEggs
+        self.orders = orders
     }
 
     public init(from decoder: Decoder) throws {
@@ -549,6 +571,10 @@ public struct IsleWorldState: Codable, Hashable, Sendable {
         self.lands = Self.normalized(try c.decodeIfPresent([IsleLand].self, forKey: .lands) ?? [])
         self.offerSeed = try c.decodeIfPresent(Int.self, forKey: .offerSeed) ?? Int.random(in: 1...9999)
         self.wishSeries = try c.decodeIfPresent(String.self, forKey: .wishSeries)
+        self.dailyGrants = try c.decodeIfPresent([String: Int].self, forKey: .dailyGrants) ?? [:]
+        self.rewardStart = try c.decodeIfPresent(Date.self, forKey: .rewardStart)
+        self.pendingEggs = try c.decodeIfPresent([String].self, forKey: .pendingEggs) ?? []
+        self.orders = try c.decodeIfPresent([String].self, forKey: .orders) ?? []
         // 舊版的島換成新地形後，壓在樹林、道路上的建築要移到旁邊的空地
         settle()
     }

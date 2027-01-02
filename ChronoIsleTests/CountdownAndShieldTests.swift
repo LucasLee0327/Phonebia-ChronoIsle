@@ -60,7 +60,14 @@ final class CountdownAndShieldTests: XCTestCase {
         window.rootViewController?.view.addSubview(web)
         defer { window.isHidden = true }
         web.loadHTMLString("<body>feed</body>", baseURL: URL(string: "https://x.com/"))
-        for _ in 0..<50 where web.isLoading { try await Task.sleep(for: .milliseconds(100)) }
+        // 一定要等到真正的網頁載完才注入；機器慢時要十幾秒，太早注入會跟著空白頁一起被換掉
+        var isLoaded = false
+        for _ in 0..<120 where !isLoaded {
+            try await Task.sleep(for: .milliseconds(500))
+            let value = try? await web.evaluateJavaScript("document.readyState === 'complete' && document.body?.textContent === 'feed'")
+            isLoaded = value as? Bool ?? false
+        }
+        XCTAssertTrue(isLoaded, "測試網頁沒有載入")
 
         _ = try await web.evaluateJavaScript("""
         window.browser = {

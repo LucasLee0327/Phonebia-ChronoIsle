@@ -235,6 +235,7 @@ public struct IsleBuildingDetailSheet: View {
                             }
                         }
                     }
+                    if unlocked { orderCard }
                 }
                 .padding(20)
             }
@@ -248,6 +249,42 @@ public struct IsleBuildingDetailSheet: View {
             }
         }
         .presentationDetents([.large])
+    }
+
+    /// 喜歡同一種建築擺在一起的人，從這裡指定再蓋一棟。
+    private var orderCard: some View {
+        let orders = store.state.isleWorld.orders
+        let mine = orders.filter { $0 == definition.key }.count
+        let isFull = orders.count >= IsleDropEngine.maxOrders
+        return IsleCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(mine > 0 ? "已排定加蓋 \(mine) 棟" : "再蓋一棟一樣的")
+                    .font(IsleTheme.display(15, weight: .bold))
+                    .foregroundStyle(IsleTheme.foamIvory)
+                Text("下次結算時優先送達，每棟用掉一箱，不影響保底。目前排了 \(orders.count)/\(IsleDropEngine.maxOrders) 棟。")
+                    .font(IsleTheme.body(12))
+                    .foregroundStyle(IsleTheme.mistSecondary)
+                HStack(spacing: 10) {
+                    Button {
+                        HapticAlarmEngine.shared.playSuccessPulse()
+                        store.orderBuilding(definition.key)
+                    } label: {
+                        Label("加蓋一棟", systemImage: "plus").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(IsleActionButtonStyle())
+                    .disabled(isFull)
+                    .opacity(isFull ? 0.45 : 1)
+                    if mine > 0 {
+                        Button("取消一棟") {
+                            HapticAlarmEngine.shared.playHardwareClick()
+                            store.cancelBuildingOrder(definition.key)
+                        }
+                        .buttonStyle(IsleSecondaryButtonStyle())
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func row(_ label: String, _ value: String, _ color: Color) -> some View {

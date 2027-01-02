@@ -56,6 +56,92 @@ struct StarterStepsCard: View {
     }
 }
 
+/// 今天的表現換到幾箱建築：分數怎麼來、差多少、什麼時候領。
+struct DailyBoxesCard: View {
+    let now: Date
+    @State private var store = PhonebiaStore.shared
+
+    var body: some View {
+        let report = IsleDayReport(in: store.state, on: now)
+        let pending = store.pendingBoxes(at: now)
+        IsleCard(borderColor: store.canHarvest(at: now) ? IsleTheme.dawnAmber : IsleTheme.hairline) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("今天的建築禮盒")
+                        .font(IsleTheme.display(16, weight: .bold))
+                        .foregroundStyle(IsleTheme.foamIvory)
+                    Spacer()
+                    ForEach(0..<IsleDayReport.maxBoxes, id: \.self) { index in
+                        Image(systemName: index < report.boxes ? "gift.fill" : "gift")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(index < report.boxes ? IsleTheme.dawnAmber : IsleTheme.mistSecondary.opacity(0.6))
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("今天的建築禮盒，累積 \(report.boxes) 箱，最多 \(IsleDayReport.maxBoxes) 箱")
+                ProgressView(value: Double(min(report.score, goal)), total: Double(goal))
+                    .tint(IsleTheme.dawnAmber)
+                VStack(spacing: 6) {
+                    line("專注 \(report.focusMinutes) 分鐘", report.focusMinutes)
+                    line("擊退 \(report.repelledCount) 次（計前 \(IsleDayReport.countedRepels) 次）", report.repelPoints)
+                    line(cleanText(report), report.isClean ? IsleDayReport.cleanBonus : 0)
+                }
+                Text(hint(report, pending: pending))
+                    .font(IsleTheme.body(12, weight: .medium))
+                    .foregroundStyle(IsleTheme.skyCyan)
+                if let queue {
+                    Text(queue)
+                        .font(IsleTheme.body(12))
+                        .foregroundStyle(IsleTheme.mistSecondary)
+                }
+                if store.canHarvest(at: now) {
+                    Button {
+                        HapticAlarmEngine.shared.playSuccessPulse()
+                        store.harvestToday(now: now)
+                    } label: {
+                        Label("收工，領 \(pending) 箱", systemImage: "gift.fill").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(IsleActionButtonStyle())
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var goal: Int { IsleDayReport.thresholds.last ?? 1 }
+
+    private func cleanText(_ report: IsleDayReport) -> String {
+        if !store.hasAnyShortcutSetup { return "整天沒打開限制 App（要先設定自動攔截）" }
+        return report.isClean ? "到現在都沒打開限制 App" : "今天打開過限制 App"
+    }
+
+    private func hint(_ report: IsleDayReport, pending: Int) -> String {
+        let next = report.minutesToNextBox.map { "再專注 \($0) 分鐘，\(report.boxes == 0 ? "就有第一箱" : "多一箱")。" } ?? "今天滿箱了！"
+        return pending > 0 ? next + "晚上 \(PhonebiaStore.harvestHour - 12) 點後可以領，沒領的隔天自動送上島。" : next
+    }
+
+    /// 下次結算已經確定會來的。
+    private var queue: String? {
+        let world = store.state.isleWorld
+        var parts: [String] = []
+        if !world.orders.isEmpty { parts.append("加蓋 \(world.orders.count) 棟") }
+        if !world.pendingEggs.isEmpty { parts.append("彩蛋建築 \(world.pendingEggs.count) 棟") }
+        return parts.isEmpty ? nil : "排隊中：" + parts.joined(separator: "、")
+    }
+
+    private func line(_ text: String, _ points: Int) -> some View {
+        HStack {
+            Text(text)
+                .font(IsleTheme.body(13))
+                .foregroundStyle(points > 0 ? IsleTheme.foamIvory : IsleTheme.mistSecondary)
+            Spacer()
+            Text("+\(points)")
+                .font(IsleTheme.numeric(13, weight: .bold))
+                .foregroundStyle(points > 0 ? IsleTheme.islandMint : IsleTheme.mistSecondary)
+        }
+    }
+}
+
 /// 真的要用社群時的正門：從這裡進去，不用先被攔一次。
 struct SocialAccessCard: View {
     let now: Date

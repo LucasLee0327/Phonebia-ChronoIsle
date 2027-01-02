@@ -45,6 +45,8 @@ public final class AppRouter {
     public var layoutEditor: IsleLayoutEditorView.Request?
     /// 圖鑑正在翻開的系列。
     public var catalogSeries: IsleSeries?
+    /// 圖鑑裡正在看的建築檔案。
+    public var catalogDetail: IsleBuildingDefinition?
     /// 首頁正在看的島；nil 表示跟著最近落成的建築走。
     public var islandFocus: IsleFocus?
     /// 首頁下方的面板（計時器、社群入口、今日數字）是否拉開。
