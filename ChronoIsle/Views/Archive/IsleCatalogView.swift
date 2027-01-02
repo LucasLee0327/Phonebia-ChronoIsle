@@ -9,7 +9,6 @@ public struct IsleCatalogView: View {
     @State private var store = PhonebiaStore.shared
     @State private var router = AppRouter.shared
     @State private var filter: Filter = .series
-    @State private var detailTarget: IsleBuildingDefinition?
     @State private var reveal: IsleUnboxReveal?
     @State private var warehouseMessage: String?
 
@@ -53,7 +52,7 @@ public struct IsleCatalogView: View {
                             }
                         }
                     } else {
-                        IsleCatalogGrid(entries: filteredCatalog) { detailTarget = $0 }
+                        IsleCatalogGrid(entries: filteredCatalog) { router.catalogDetail = $0 }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -61,7 +60,7 @@ public struct IsleCatalogView: View {
             }
             .isleScrollEdgeSafe()
             .background(IsleTheme.deepOceanSlate.ignoresSafeArea())
-            .sheet(item: $detailTarget) { IsleBuildingDetailSheet(definition: $0) }
+            .sheet(item: $router.catalogDetail) { IsleBuildingDetailSheet(definition: $0) }
             .sheet(item: $reveal) { IsleUnboxRevealView(instance: $0.instance, isNewDiscovery: $0.isNewDiscovery, completesSeries: $0.completesSeries) }
             .navigationDestination(item: $router.catalogSeries) { IsleSeriesDetailView(series: $0) }
             .navigationTitle("建築圖鑑")
@@ -269,7 +268,7 @@ public struct IsleCatalogView: View {
 
     private var rarityOddsStrip: some View {
         let odds = IsleDropEngine.rarityOdds(
-            focusMinutes: RuleEngine.todayFocusMinutes(in: store.state),
+            focusMinutes: IsleDayReport(in: store.state, on: Date()).score,
             streakDays: RuleEngine.currentStreakDays(in: store.state),
             pityCounter: IsleDropEngine.effectivePityCounter(in: store.state.isleWorld)
         )
@@ -291,6 +290,9 @@ public struct IsleCatalogView: View {
                 oddsPill(.ed3Landmark, odds.ed3Percent)
                 oddsPill(.ed4Wonder, odds.ed4Percent)
             }
+            Text("還有沒收集到的就不會抽到重複。想多蓋幾棟一樣的，點開那棟建築選「加蓋」。")
+                .font(IsleTheme.body(11))
+                .foregroundStyle(IsleTheme.mistSecondary)
         }
     }
 
@@ -386,7 +388,7 @@ public struct IsleCatalogView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 10) {
                     ForEach(series.entries) { def in
-                        IsleCatalogCard(definition: def, isCompact: true) { detailTarget = def }
+                        IsleCatalogCard(definition: def, isCompact: true) { router.catalogDetail = def }
                             .frame(width: 132)
                     }
                 }

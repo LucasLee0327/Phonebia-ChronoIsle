@@ -96,7 +96,7 @@ public final class AlarmKitScheduler {
             scheduleFallbackNotification(
                 identifier: "chronoisle.filming.complete",
                 title: "《\(session.title)》完工",
-                body: "恭喜完成 \(session.durationMinutes) 分鐘專注，禮盒已空投，回 Chrono Isle 拆開看看！",
+                body: "恭喜完成 \(session.durationMinutes) 分鐘專注，成果已算進今天的建築禮盒，回 Chrono Isle 看看累積幾箱！",
                 inSeconds: remaining
             )
         }

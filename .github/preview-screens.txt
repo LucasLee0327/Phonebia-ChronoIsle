@@ -16,3 +16,5 @@ expansion
 series
 detail_3d
 night_25d
+home_boxes
+building

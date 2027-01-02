@@ -23,9 +23,7 @@ public final class PhonebiaStore {
     }
 
     public var hasAnyShortcutSetup: Bool {
-        state.universalShortcutConfigured || state.monitoredApps.contains {
-            $0.shortcutConfigured || $0.lastInterceptedAt != nil
-        }
+        state.hasAnyShortcutSetup
     }
 
     public var hasVerifiedAppCloseAutomation: Bool {
@@ -79,6 +77,10 @@ public final class PhonebiaStore {
     }
 
     @ObservationIgnored private var writeBlock: WriteBlock?
+    /// 整理過、但還沒寫進檔案（`reloadFromDisk` 不寫檔，留給下一次整理時存）。
+    @ObservationIgnored private var hasUnsavedChanges = false
+    /// 過去幾天的禮盒在哪一天結算過；換日或資料有變時才需要重算。
+    @ObservationIgnored private var settledDayKey: String?
 
     public init(fileURL: URL? = nil) {
         let resolvedURL = fileURL ?? Self.defaultStateURL()
@@ -208,6 +210,8 @@ public final class PhonebiaStore {
             }
             writeBlock = nil
             self.state = decoded
+            hasUnsavedChanges = false
+            settledDayKey = nil
             pruneExpiredSessions(saveIfChanged: false)
         case .missing:
             writeBlock = nil
@@ -232,6 +236,7 @@ public final class PhonebiaStore {
             lastPersistError = err.localizedDescription
         } else {
             lastPersistError = nil
+            hasUnsavedChanges = false
         }
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             syncWidgetSnapshot()
@@ -268,6 +273,11 @@ public final class PhonebiaStore {
 
     public func pruneExpiredSessions(now: Date = Date(), saveIfChanged: Bool = true) {
         var changed = false
+        if state.isleWorld.rewardStart == nil {
+            // 更新時正在進行的那一場還沒領過禮盒，要算進來
+            state.isleWorld.rewardStart = min(now, state.activeFocusSession?.startedAt ?? now)
+            changed = true
+        }
         let filteredPasses = state.activePasses.filter { $0.isActive(at: now) }
         if filteredPasses.count != state.activePasses.count {
             state.activePasses = filteredPasses
@@ -297,9 +307,8 @@ public final class PhonebiaStore {
             let redirects = state.breachHistory.filter { $0.outcome == .redirectedToStudy }.count
             let streak = RuleEngine.currentStreakDays(in: state, at: focus.targetEndAt)
             let progress = RuleEngine.completedFocusProgress(in: state, at: focus.targetEndAt)
-            let gift = IsleDropEngine.spawnGiftBox(
-                into: &state.isleWorld,
-                title: focus.title,
+            let eggs = IsleDropEngine.earnedEggs(
+                world: state.isleWorld,
                 focusMinutes: focus.durationMinutes,
                 streakDays: streak,
                 studyRedirectCount: redirects,
@@ -308,26 +317,98 @@ public final class PhonebiaStore {
                 totalFocusMinutes: progress.totalMinutes,
                 at: focus.targetEndAt
             )
-            var repairedMsg = ""
+            state.isleWorld.pendingEggs += eggs
+            var message = "完工！" + Self.boxSummary(IsleDayReport(in: state, on: focus.startedAt))
+            if !eggs.isEmpty { message += "，還達成 \(eggs.count) 個彩蛋條件" }
             if focus.durationMinutes >= 15,
                let repaired = IsleDropEngine.repairBuilding(in: &state.isleWorld, at: focus.targetEndAt) {
-                repairedMsg = "，並重建了「\(repaired.definition.name)」"
+                message += "，並重建了「\(repaired.definition.name)」"
             }
-            statusBannerMessage = gift.isInWarehouse
-                ? "完工！島上滿了，新禮盒先送入倉庫\(repairedMsg)"
-                : "完工！新禮盒已空投到\(state.isleWorld.placeName(gift.tile))\(repairedMsg)"
+            statusBannerMessage = message
+            settledDayKey = nil
             LiveActivityManager.shared.endAllBuildActivities()
             AlarmKitScheduler.shared.cancelFilmingCompletion()
             changed = true
         }
+        if settlePastDays(now: now) { changed = true }
         let decayed = EscalationEngine.applyingDecay(to: state.escalationState, at: now)
         if decayed != state.escalationState {
             state.escalationState = decayed
             changed = true
         }
-        if changed && saveIfChanged {
+        if changed { hasUnsavedChanges = true }
+        if hasUnsavedChanges && saveIfChanged {
             save()
         }
+    }
+
+    // MARK: - 每日建築禮盒
+
+    /// 幾點以後可以提早領今天的禮盒；沒領的隔天自動送達。
+    public static let harvestHour = 21
+
+    private static func boxSummary(_ report: IsleDayReport) -> String {
+        let next = report.minutesToNextBox.map { "，再專注 \($0) 分鐘多一箱" } ?? "，今天滿箱了"
+        return "累積 \(report.boxes)/\(IsleDayReport.maxBoxes) 箱建築\(next)"
+    }
+
+    /// 今天已經累積、還沒領的箱數。
+    public func pendingBoxes(at now: Date = Date(), calendar: Calendar = .current) -> Int {
+        let granted = state.isleWorld.dailyGrants[IsleDropEngine.dayKey(for: now, calendar: calendar)] ?? 0
+        return max(0, IsleDayReport(in: state, on: now, calendar: calendar).boxes - granted)
+    }
+
+    public func canHarvest(at now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        calendar.component(.hour, from: now) >= Self.harvestHour && pendingBoxes(at: now, calendar: calendar) > 0
+    }
+
+    /// 晚上收工時領今天的禮盒。之後又專注的話，差額會再補。
+    @discardableResult
+    public func harvestToday(now: Date = Date(), calendar: Calendar = .current) -> Int {
+        guard canHarvest(at: now, calendar: calendar) else { return 0 }
+        let count = deliverBoxes(for: now, now: now, calendar: calendar)
+        statusBannerMessage = "今天換到 \(count) 箱建築，已送上島，點禮盒拆開看看！"
+        save()
+        return count
+    }
+
+    private func deliverBoxes(for day: Date, now: Date, calendar: Calendar = .current) -> Int {
+        IsleDropEngine.deliverDailyBoxes(
+            into: &state.isleWorld,
+            report: IsleDayReport(in: state, on: day, calendar: calendar),
+            day: day,
+            streakDays: RuleEngine.currentStreakDays(in: state, at: day),
+            at: now,
+            calendar: calendar
+        ).count
+    }
+
+    /// 把今天以前還沒領的禮盒送上島。
+    private func settlePastDays(now: Date, calendar: Calendar = .current) -> Bool {
+        let key = IsleDropEngine.dayKey(for: now, calendar: calendar)
+        guard settledDayKey != key else { return false }
+        settledDayKey = key
+        let today = calendar.startOfDay(for: now)
+        let days = Set(state.completedFocusReels.filter { $0.startedAt < today }.map { calendar.startOfDay(for: $0.startedAt) })
+        let count = days.sorted().reduce(0) { $0 + deliverBoxes(for: $1, now: now, calendar: calendar) }
+        guard count > 0 else { return false }
+        statusBannerMessage = "之前的表現換到 \(count) 箱建築，已送上島，點禮盒拆開看看！"
+        return true
+    }
+
+    /// 再蓋一棟已收集的建築，會用掉之後的一箱。
+    @discardableResult
+    public func orderBuilding(_ key: String) -> Bool {
+        let ok = IsleDropEngine.order(key, in: &state.isleWorld)
+        if ok { save() }
+        return ok
+    }
+
+    @discardableResult
+    public func cancelBuildingOrder(_ key: String) -> Bool {
+        let ok = IsleDropEngine.cancelOrder(key, in: &state.isleWorld)
+        if ok { save() }
+        return ok
     }
 
     // MARK: - Monitored Apps CRUD
@@ -1488,6 +1569,15 @@ public final class PhonebiaStore {
         }
     }
 
+    /// 截圖用：今天累積兩箱、還排了一棟加蓋。
+    public func loadDailyBoxesForCIScreenshot(now: Date = Date()) {
+        loadShowcaseIslandIfEmptyForCIScreenshot(now: now)
+        let start = Calendar.current.startOfDay(for: now)
+        state.completedFocusReels = [CompletedFocusSession(title: "內科學導讀", startedAt: start, endedAt: start, durationMinutes: 70)]
+        state.universalShortcutConfigured = true
+        state.isleWorld.orders = ["sakura_cabin"]
+    }
+
     public func clearIslandBuildings() {
         state.isleWorld.buildings.removeAll()
         save()
@@ -1572,11 +1662,14 @@ public final class PhonebiaStore {
         }
         decoded.purposeGrants.insert(contentsOf: todaysGrants, at: 0)
         state = decoded
+        settledDayKey = nil
         pruneExpiredSessions(saveIfChanged: false)
         save()
     }
 
     public func clearAnalyticsHistory() {
+        // 紀錄清掉就算不出今天的表現了，先把已經賺到的禮盒發掉
+        _ = deliverBoxes(for: Date(), now: Date())
         state.breachHistory.removeAll()
         // 今天的次數與額度要留著，否則「清除紀錄」就成了重置限制的後門
         state.emergencyLogs.removeAll { !Calendar.current.isDateInToday($0.timestamp) }

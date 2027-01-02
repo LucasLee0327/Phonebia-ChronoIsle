@@ -72,7 +72,7 @@ public enum IsleDropEngine {
     /// 保底計數只在拆箱時更新；若有未拆的禮盒，先把它們「拆開後」的計數推算出來，
     /// 否則計數停在 7 時，囤箱不拆會讓後面每一箱都必出傳奇。
     public static func effectivePityCounter(in world: IsleWorldState) -> Int {
-        world.unopenedGifts.reduce(world.pityCounter) { counter, gift in
+        world.unopenedGifts.filter { !$0.isOrdered }.reduce(world.pityCounter) { counter, gift in
             gift.definition.rarity == .ed4Wonder ? 0 : counter + 1
         }
     }
@@ -136,10 +136,31 @@ public enum IsleDropEngine {
         randomRoll: Int? = nil,
         wishGranted: Bool? = nil
     ) -> IsleBuildingDefinition {
-        let hour = calendar.component(.hour, from: date)
-        let known = knownKeys(in: world)
+        let eggs = earnedEggs(
+            world: world, focusMinutes: focusMinutes, streakDays: streakDays, studyRedirectCount: studyRedirectCount,
+            totalCompletedSessions: totalCompletedSessions, todaySessionCount: todaySessionCount,
+            totalFocusMinutes: totalFocusMinutes, at: date, calendar: calendar
+        )
+        if let def = eggs.first.flatMap({ IsleBuildingCatalog.byKey[$0] }) { return def }
+        return randomDefinition(
+            world: world, focusMinutes: focusMinutes, streakDays: streakDays, randomRoll: randomRoll, wishGranted: wishGranted
+        )
+    }
 
-        // Check conditional easter eggs first if not yet discovered
+    /// 條件已經達成、還沒拿到也還沒排隊的彩蛋，越難的排越前面。
+    public static func earnedEggs(
+        world: IsleWorldState,
+        focusMinutes: Int,
+        streakDays: Int,
+        studyRedirectCount: Int,
+        totalCompletedSessions: Int,
+        todaySessionCount: Int,
+        totalFocusMinutes: Int,
+        at date: Date,
+        calendar: Calendar = .current
+    ) -> [String] {
+        let hour = calendar.component(.hour, from: date)
+        let known = knownKeys(in: world).union(world.pendingEggs)
         let conditionalCandidates: [(condition: Bool, key: String)] = [
             (totalCompletedSessions >= 100, "century_clock_tower"),
             (streakDays >= 14 && !world.hasUnfixedRuins, "moonlit_pagoda"),
@@ -160,13 +181,18 @@ public enum IsleDropEngine {
             (totalFocusMinutes >= 180, "sky_ferris_wheel"),
         ]
 
-        for candidate in conditionalCandidates {
-            if candidate.condition && !known.contains(candidate.key),
-               let def = IsleBuildingCatalog.byKey[candidate.key] {
-                return def
-            }
-        }
+        return conditionalCandidates.filter { $0.condition && !known.contains($0.key) }.map(\.key)
+    }
 
+    /// 一般抽選：只要還有沒收集到的，就不會抽到重複。
+    public static func randomDefinition(
+        world: IsleWorldState,
+        focusMinutes: Int,
+        streakDays: Int,
+        randomRoll: Int? = nil,
+        wishGranted: Bool? = nil
+    ) -> IsleBuildingDefinition {
+        let known = knownKeys(in: world)
         // Roll rarity and prefer undiscovered buildings in that tier
         let rolledRarity = rollRarity(
             focusMinutes: focusMinutes,
@@ -180,12 +206,14 @@ public enum IsleDropEngine {
             return def
         }
 
-        let tierPool = IsleBuildingCatalog.allEntries.filter {
-            $0.rarity == rolledRarity && isInRandomPool($0, knownKeys: known)
+        let candidates = IsleBuildingCatalog.allEntries.filter { isInRandomPool($0, knownKeys: known) }
+        // 這個稀有度收齊了就往下找，下面也收齊再往上找；全部收齊之後才會重複
+        let rank = rolledRarity.tierRank
+        for tier in Array((1...rank).reversed()) + Array((rank + 1)..<5) {
+            let fresh = candidates.filter { $0.rarity.tierRank == tier && !known.contains($0.key) }
+            if let hit = fresh.randomElement() { return hit }
         }
-        let undiscoveredTier = tierPool.filter { !known.contains($0.key) }
-        let pool = undiscoveredTier.isEmpty ? (tierPool.isEmpty ? IsleBuildingCatalog.allEntries : tierPool) : undiscoveredTier
-        return pool.randomElement() ?? IsleBuildingCatalog.allEntries[0]
+        return candidates.filter { $0.rarity == rolledRarity }.randomElement() ?? IsleBuildingCatalog.allEntries[0]
     }
 
     /// 心願系列裡還沒蒐集到的一棟。抽到的稀有度在這個系列已經收齊時，往下找一級；
@@ -223,22 +251,29 @@ public enum IsleDropEngine {
             at: date,
             calendar: calendar
         )
-        let spot = nextSpot(for: def.footprint, in: world)
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let reasonText = trimmed.isEmpty
             ? "完成 \(focusMinutes) 分鐘專注開工"
             : "完成工程《\(trimmed)》· \(focusMinutes) 分鐘"
+        return drop(def, into: &world, reason: reasonText, at: date)
+    }
 
+    /// 把一箱建築放上島；沒有夠大的空地就先進倉庫。
+    static func drop(
+        _ def: IsleBuildingDefinition, into world: inout IsleWorldState, reason: String, isOrdered: Bool = false, at date: Date
+    ) -> IsleBuildingInstance {
+        let spot = nextSpot(for: def.footprint, in: world)
         let instance = IsleBuildingInstance(
             buildingKey: def.key,
             gridX: spot?.tile.x ?? 2,
             gridY: spot?.tile.y ?? 2,
             unlockedAt: date,
-            earnedReason: reasonText,
+            earnedReason: reason,
             isGiftBox: true,
             isRuined: false,
             isInWarehouse: spot == nil,
-            turn: spot?.turn ?? 0
+            turn: spot?.turn ?? 0,
+            isOrdered: isOrdered
         )
         world.buildings.append(instance)
         return instance
@@ -253,7 +288,9 @@ public enum IsleDropEngine {
         let def = world.buildings[idx].definition
         world.discoveredKeys.insert(def.key)
         world.totalGiftsUnboxed += 1
-        if def.rarity == .ed4Wonder {
+        if world.buildings[idx].isOrdered {
+            // 加蓋是自己選的，不算抽選，保底不增也不減
+        } else if def.rarity == .ed4Wonder {
             world.pityCounter = 0
         } else {
             world.pityCounter += 1

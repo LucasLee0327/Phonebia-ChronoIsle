@@ -125,7 +125,7 @@ public struct ChronoIsleHomeView: View {
                     _ = store.stopBuildSessionEarly(now: now)
                 }
             } message: {
-                Text("未滿 1 分鐘不會記入今日專注；提前停工不會發放禮盒，並會同步解除本次鎖定。")
+                Text("未滿 1 分鐘不會記入今日專注；提前停工的這一場不計入今天的建築禮盒，並會同步解除本次鎖定。")
             }
         }
     }
@@ -234,6 +234,7 @@ public struct ChronoIsleHomeView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         StarterStepsCard()
                         buildTimerCard
+                        DailyBoxesCard(now: now)
                         SocialAccessCard(now: now)
                         todayMetricsStrip
                     }
@@ -294,10 +295,12 @@ public struct ChronoIsleHomeView: View {
     }
 
     private var panelHint: String {
-        if activeFocus != nil { return "完工後會空投建築禮盒" }
+        if store.canHarvest(at: now) { return "今天的 \(store.pendingBoxes(at: now)) 箱建築可以領了" }
+        if activeFocus != nil { return "完工後計入今天的建築禮盒" }
         if !store.state.isleWorld.buildings.contains(where: { !$0.isGiftBox }) { return "先點島上的禮物，拆開第一棟建築" }
         if !store.hasAnyShortcutSetup { return "還沒設定自動攔截，點這裡看步驟" }
-        return "今日開工 \(RuleEngine.todayFocusMinutes(in: store.state, at: now)) 分鐘"
+        let report = IsleDayReport(in: store.state, on: now)
+        return "今天累積 \(report.boxes)/\(IsleDayReport.maxBoxes) 箱建築 · 專注 \(report.focusMinutes) 分鐘"
     }
 
     private func setPanel(open: Bool) {
@@ -393,13 +396,13 @@ public struct ChronoIsleHomeView: View {
 
                     ProgressView(value: focus.progress(at: now))
                         .tint(IsleTheme.dawnAmber)
-                    Text("完工後將自動在空島空投 🎁 建築禮盒（≥15m 另免費修復 1 棟廢墟）。")
+                    Text("做滿時間就計入今天的 🎁 建築禮盒（≥15 分鐘另免費修復 1 棟廢墟）。")
                         .font(IsleTheme.body(12))
                         .foregroundStyle(IsleTheme.mistSecondary)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
-                    IsleSectionHeader("BUILD TIMER", title: "開工建造計時器", trailing: "完工贈禮盒")
+                    IsleSectionHeader("BUILD TIMER", title: "開工建造計時器", trailing: "累積禮盒")
 
                     TextField("輸入這次工程名稱（例如：讀內科、寫報告）", text: $buildTitle)
                         .textFieldStyle(.plain)

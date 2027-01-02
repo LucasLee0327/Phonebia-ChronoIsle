@@ -108,7 +108,7 @@ public struct ChronoIsleApp: App {
     private func syncNightlyIslandReminder() {
         NotificationService.shared.scheduleNightlyIslandReminder(
             enabled: store.state.alarmSettings.nightlyIslandReminderEnabled,
-            unopenedGiftCount: store.state.isleWorld.unopenedGifts.count,
+            unopenedGiftCount: store.state.isleWorld.unopenedGifts.count + store.pendingBoxes(),
             ruinedBuildingCount: store.state.isleWorld.ruinedBuildings.count,
             now: Date()
         )
@@ -168,6 +168,14 @@ public struct ChronoIsleApp: App {
         case "catalog":
             store.loadArchipelagoForCIScreenshot()
             router.selectedTab = .catalog
+        case "home_boxes":
+            store.loadDailyBoxesForCIScreenshot()
+            router.selectedTab = .island
+            router.isHomePanelOpen = true
+        case "building":
+            store.loadArchipelagoForCIScreenshot()
+            router.selectedTab = .catalog
+            router.catalogDetail = IsleSeries.hanami.entries.last
         case "series":
             store.loadArchipelagoForCIScreenshot()
             router.selectedTab = .catalog

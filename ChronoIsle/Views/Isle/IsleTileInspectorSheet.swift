@@ -82,7 +82,7 @@ public struct IsleTileInspectorSheet: View {
         if b.isGiftBox {
             IsleCard(borderColor: IsleTheme.dawnAmber.opacity(0.6)) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("🎁 專注完工空投禮盒")
+                    Text("🎁 專注建築禮盒")
                         .font(IsleTheme.display(20, weight: .bold))
                         .foregroundStyle(IsleTheme.foamIvory)
                     Text(b.earnedReason)
@@ -239,7 +239,7 @@ public struct IsleTileInspectorSheet: View {
                 Text("這裡還是一片草地")
                     .font(IsleTheme.display(18, weight: .bold))
                     .foregroundStyle(IsleTheme.foamIvory)
-                Text("完成一場專注開工就會自動在此空投禮盒，也可以從倉庫直接擺放已收集的建築。")
+                Text("每天依專注表現換到的建築禮盒會落在空地，也可以從倉庫直接擺放已收集的建築。")
                     .font(IsleTheme.body(13))
                     .foregroundStyle(IsleTheme.mistSecondary)
             }
