@@ -15,6 +15,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.0.27",
+          "buildVersion": "27",
+          "date": "2027-01-02T17:31:38Z",
+          "localizedDescription": "feat(isle): 建築改為每天依表現結算最多 3 箱，並可指定加蓋同款 (#9)\n\n每天依專注、擊退次數與有沒有打開限制 App 給 0–3 箱建築；還有沒收集到的就不會抽到重複，喜歡同款可指定加蓋。舊紀錄不變。\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "downloadURL": "https://github.com/LucasLee0327/Phonebia-ChronoIsle/releases/download/v1.0.27/ChronoIsle-1.0.27-unsigned.ipa",
+          "size": 4474607,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.24",
           "buildVersion": "24",
           "date": "2027-01-01T21:32:24Z",
