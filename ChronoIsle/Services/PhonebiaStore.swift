@@ -1569,13 +1569,17 @@ public final class PhonebiaStore {
         }
     }
 
-    /// 截圖用：今天累積兩箱、還排了一棟加蓋。
+    /// 截圖用：今天累積兩箱、還排了一棟加蓋，正在施工。要存檔，否則 App 變成前景時重新讀檔會蓋掉。
     public func loadDailyBoxesForCIScreenshot(now: Date = Date()) {
         loadShowcaseIslandIfEmptyForCIScreenshot(now: now)
+        state.activeFocusSession = FocusTimerSession(
+            title: "寫報告", startedAt: now, targetEndAt: now.addingTimeInterval(1_500), durationMinutes: 25
+        )
         let start = Calendar.current.startOfDay(for: now)
         state.completedFocusReels = [CompletedFocusSession(title: "內科學導讀", startedAt: start, endedAt: start, durationMinutes: 70)]
         state.universalShortcutConfigured = true
         state.isleWorld.orders = ["sakura_cabin"]
+        save()
     }
 
     public func clearIslandBuildings() {
